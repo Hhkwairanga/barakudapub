@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #f6f3eb;
+  --color-paper-2: #efeadf;
+  --color-ink: #263a2f;
+  --color-ink-2: #1b2a22;
+  --color-ember: #bd4b2b;
+  --color-ember-600: #a33d20;
+  --color-line: #dcded2;
+  --color-muted: #697167;
+  --color-leaf: #2f7a4b;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Playfair Display", Georgia, serif;
+  --animate-fade-up: fade-up .35s ease both;
+  --animate-slide-in: slide-in .3s cubic-bezier(.2,.8,.2,1) both;
+}
+
+@keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes slide-in { from { transform: translateX(100%); } to { transform: none; } }
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { @apply bg-paper text-ink font-sans antialiased; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-ember; }
+  h1, h2, h3 { text-wrap: balance; }
+}
+
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primary { @apply btn bg-ink text-paper hover:bg-ink-2; }
+@utility btn-ember { @apply btn bg-ember text-white hover:bg-ember-600; }
+@utility btn-ghost { @apply btn border border-line bg-white/60 hover:bg-white; }
+@utility btn-sm { @apply px-3.5 py-1.5 text-xs; }
+
+@layer components {
+  .card { @apply rounded-2xl border border-line bg-white shadow-[0_1px_2px_rgb(38_58_47/0.04)]; }
+  .input { @apply w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm placeholder:text-muted/70 focus:border-ink focus:outline-none focus:ring-2 focus:ring-ink/10; }
+  .label { @apply mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted; }
+  .eyebrow { @apply text-[11px] font-semibold uppercase tracking-[0.2em] text-ember; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold; }
+  .table-head th { @apply px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-muted; }
+  .table-row td { @apply px-4 py-3 text-sm; }
+  .skeleton { @apply animate-pulse rounded-lg bg-paper-2; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

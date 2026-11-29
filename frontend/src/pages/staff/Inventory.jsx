@@ -1,0 +1,205 @@
+import React, { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { api, results } from '../../lib/api'
+import { useAuth } from '../../lib/auth'
+import { naira } from '../../lib/pricing'
+import { Chip, Empty, ErrorBox, Field, Icon, Loading, Modal, PageHeader, Spinner, toast } from '../../components/ui'
+
+const UNITS = [['kg', 'Kilogram'], ['g', 'Gram'], ['l', 'Litre'], ['ml', 'Millilitre'], ['pcs', 'Pieces'], ['portion', 'Portions'], ['pack', 'Packs'], ['bottle', 'Bottles'], ['crate', 'Crates']]
+const qty = (v) => Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 })
+
+function ItemModal({ item, onClose, onSaved }) {
+  const editing = Boolean(item?.id)
+  const [form, setForm] = useState({
+    name: item?.name || '', unit: item?.unit || 'pcs', reorder_level: item ? String(Number(item.reorder_level)) : '',
+    cost_per_unit: item ? String(Number(item.cost_per_unit)) : '', supplier: item?.supplier || '', opening_quantity: '',
+  })
+  const [errors, setErrors] = useState({})
+  const [busy, setBusy] = useState(false)
+  const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }))
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const body = { ...form, reorder_level: form.reorder_level || 0, cost_per_unit: form.cost_per_unit || 0 }
+      if (editing) delete body.opening_quantity
+      await api(editing ? `inventory/${item.id}/` : 'inventory/', { method: editing ? 'PATCH' : 'POST', body })
+      toast(editing ? 'Stock item updated' : 'Stock item added')
+      onSaved()
+    } catch (err) {
+      setErrors(Object.keys(err.fields).length ? err.fields : { detail: err.message })
+    } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={editing ? `Edit ${item.name}` : 'Add stock item'} onClose={onClose} footer={<>
+      <button className="btn-ghost" onClick={onClose}>Cancel</button>
+      <button form="inv-form" className="btn-primary" disabled={busy}>{busy && <Spinner />}Save</button>
+    </>}>
+      <form id="inv-form" onSubmit={submit} className="space-y-4">
+        {errors.detail && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{errors.detail}</p>}
+        <Field label="Name" id="i-name" error={errors.name}><input id="i-name" className="input" value={form.name} onChange={set('name')} required placeholder="e.g. Rice (parboiled)" /></Field>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Unit" id="i-unit"><select id="i-unit" className="input" value={form.unit} onChange={set('unit')}>{UNITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+          <Field label="Reorder at" id="i-re" hint="Flag as low stock at or below" error={errors.reorder_level}><input id="i-re" className="input" inputMode="decimal" value={form.reorder_level} onChange={set('reorder_level')} /></Field>
+          <Field label="Cost per unit (NGN)" id="i-cost" error={errors.cost_per_unit}><input id="i-cost" className="input" inputMode="decimal" value={form.cost_per_unit} onChange={set('cost_per_unit')} /></Field>
+          {!editing && <Field label="Opening quantity" id="i-open"><input id="i-open" className="input" inputMode="decimal" value={form.opening_quantity} onChange={set('opening_quantity')} /></Field>}
+        </div>
+        <Field label="Supplier (optional)" id="i-sup"><input id="i-sup" className="input" value={form.supplier} onChange={set('supplier')} /></Field>
+      </form>
+    </Modal>
+  )
+}
+
+function AdjustModal({ item, onClose, onSaved }) {
+  const [kind, setKind] = useState('RESTOCK')
+  const [quantity, setQuantity] = useState('')
+  const [unitCost, setUnitCost] = useState('')
+  const [note, setNote] = useState('')
+  const [errors, setErrors] = useState({})
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const body = { kind, quantity: quantity || 0, note }
+      if (kind === 'RESTOCK' && unitCost) body.unit_cost = unitCost
+      await api(`inventory/${item.id}/adjust/`, { method: 'POST', body })
+      toast('Stock updated')
+      onSaved()
+    } catch (err) { setErrors(Object.keys(err.fields).length ? err.fields : { detail: err.message }) }
+    finally { setBusy(false) }
+  }
+  const labels = { RESTOCK: 'Quantity received', WASTE: 'Quantity wasted', ADJUSTMENT: 'Counted quantity on hand' }
+  return (
+    <Modal title={`Update stock - ${item.name}`} onClose={onClose} footer={<>
+      <button className="btn-ghost" onClick={onClose}>Cancel</button>
+      <button form="adj" className="btn-primary" disabled={busy}>{busy && <Spinner />}Save</button>
+    </>}>
+      <form id="adj" onSubmit={submit} className="space-y-4">
+        {errors.detail && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{errors.detail}</p>}
+        <p className="text-sm text-muted">Currently <b className="text-ink">{qty(item.quantity)} {item.unit}</b> in stock.</p>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Type of change">
+          {[['RESTOCK', 'Restock'], ['WASTE', 'Waste'], ['ADJUSTMENT', 'Stock count']].map(([v, l]) => (
+            <button type="button" key={v} role="radio" aria-checked={kind === v} onClick={() => setKind(v)}
+              className={`rounded-xl border px-3 py-2.5 text-sm font-semibold ${kind === v ? 'border-ink bg-ink text-paper' : 'border-line bg-white'}`}>{l}</button>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label={`${labels[kind]} (${item.unit})`} id="a-q" error={errors.quantity}><input id="a-q" className="input" inputMode="decimal" value={quantity} onChange={e => setQuantity(e.target.value.replace(/[^0-9.]/g, ''))} required /></Field>
+          {kind === 'RESTOCK' && <Field label="Unit cost (optional)" id="a-c"><input id="a-c" className="input" inputMode="decimal" value={unitCost} onChange={e => setUnitCost(e.target.value.replace(/[^0-9.]/g, ''))} placeholder={String(Number(item.cost_per_unit))} /></Field>}
+        </div>
+        <Field label="Note (optional)" id="a-n"><input id="a-n" className="input" value={note} onChange={e => setNote(e.target.value)} placeholder="Supplier invoice, reason..." /></Field>
+      </form>
+    </Modal>
+  )
+}
+
+function Movements() {
+  const [rows, setRows] = useState(null)
+  useEffect(() => { api('inventory/movements/', { params: { page_size: 50 } }).then(d => setRows(results(d))).catch(() => setRows([])) }, [])
+  if (!rows) return <Loading />
+  if (!rows.length) return <Empty icon="box" title="No stock movements yet" />
+  const tone = { RESTOCK: 'green', SALE: 'blue', RETURN: 'gray', WASTE: 'red', ADJUSTMENT: 'amber' }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead className="table-head border-b border-line bg-paper/60"><tr><th>When</th><th>Item</th><th>Type</th><th className="!text-right">Change</th><th className="!text-right">Balance</th><th>Note</th></tr></thead>
+        <tbody className="divide-y divide-line">
+          {rows.map(m => (
+            <tr key={m.id} className="table-row">
+              <td className="whitespace-nowrap text-muted">{new Date(m.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</td>
+              <td className="font-medium">{m.item_name}</td>
+              <td><Chip tone={tone[m.kind]}>{m.kind_display}</Chip></td>
+              <td className={`text-right font-semibold ${Number(m.change) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{Number(m.change) > 0 ? '+' : ''}{qty(m.change)} {m.unit}</td>
+              <td className="text-right">{qty(m.balance_after)}</td>
+              <td className="text-muted">{m.order_code || m.note}{m.created_by_name ? ` - ${m.created_by_name}` : ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export default function Inventory() {
+  const { isAdmin } = useAuth()
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') || 'stock'
+  const low = params.get('low') === 'true'
+  const [items, setItems] = useState(null)
+  const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+  const [editing, setEditing] = useState(null)
+  const [adjusting, setAdjusting] = useState(null)
+
+  const load = useCallback(() => {
+    setError('')
+    api('inventory/', { params: { page_size: 200, search, low: low ? 'true' : '' } }).then(d => setItems(results(d))).catch(e => setError(e.message))
+  }, [search, low])
+  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t) }, [load])
+
+  const totalValue = (items || []).reduce((a, i) => a + Number(i.stock_value), 0)
+  const lowCount = (items || []).filter(i => i.is_low).length
+  const remove = async (i) => {
+    if (!window.confirm(`Delete ${i.name}?`)) return
+    try { await api(`inventory/${i.id}/`, { method: 'DELETE' }); load(); toast('Deleted') } catch (e) { toast(e.message, 'error') }
+  }
+
+  return (
+    <div>
+      <PageHeader title="Inventory" subtitle="Ingredients and supplies. Stock linked to dishes is deducted automatically on every order and returned if an order is cancelled."
+        actions={isAdmin && <button className="btn-primary" onClick={() => setEditing({})}><Icon name="plus" className="size-4" />Add stock item</button>} />
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        {[['stock', 'Stock levels'], ['history', 'Movement history']].map(([k, l]) => (
+          <button key={k} onClick={() => setParams(k === 'stock' ? {} : { tab: k })} aria-pressed={tab === k}
+            className={`rounded-full px-4 py-1.5 text-sm font-semibold ${tab === k ? 'bg-ink text-paper' : 'bg-white ring-1 ring-line'}`}>{l}</button>
+        ))}
+      </div>
+      {tab === 'history' ? <div className="card overflow-hidden"><Movements /></div> : (
+        <>
+          <div className="card mb-5 flex flex-wrap items-center gap-3 p-3">
+            <label className="relative min-w-[200px] flex-1">
+              <span className="sr-only">Search stock</span>
+              <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" />
+              <input type="search" className="input py-2 pl-9" placeholder="Search items or suppliers..." value={search} onChange={e => setSearch(e.target.value)} />
+            </label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={low} onChange={e => setParams(e.target.checked ? { low: 'true' } : {})} />Low stock only</label>
+            <span className="ml-auto text-sm text-muted">Stock value <b className="text-ink">{naira(totalValue)}</b>{lowCount > 0 && <> - <span className="text-ember">{lowCount} low</span></>}</span>
+          </div>
+          {error ? <ErrorBox message={error} onRetry={load} /> : !items ? <Loading /> : items.length === 0 ? (
+            <div className="card"><Empty icon="box" title={low ? 'Nothing is low on stock' : 'No stock items yet'} action={isAdmin && !low && <button className="btn-primary btn-sm" onClick={() => setEditing({})}>Add stock item</button>}>
+              {!low && 'Track ingredients like rice, chicken or drinks, then link them to dishes on the Menu page.'}
+            </Empty></div>
+          ) : (
+            <div className="card overflow-x-auto">
+              <table className="w-full">
+                <thead className="table-head border-b border-line bg-paper/60"><tr><th>Item</th><th className="!text-right">In stock</th><th className="!text-right">Reorder at</th><th className="!text-right">Unit cost</th><th className="!text-right">Value</th><th>Status</th>{isAdmin && <th><span className="sr-only">Actions</span></th>}</tr></thead>
+                <tbody className="divide-y divide-line">
+                  {items.map(i => (
+                    <tr key={i.id} className="table-row">
+                      <td className="min-w-[200px]"><p className="font-medium">{i.name}</p><p className="text-xs text-muted">{i.supplier || i.unit_display}{i.used_in_count ? ` - used in ${i.used_in_count} dish${i.used_in_count > 1 ? 'es' : ''}` : ''}</p></td>
+                      <td className="whitespace-nowrap text-right font-semibold">{qty(i.quantity)} {i.unit}</td>
+                      <td className="text-right text-muted">{qty(i.reorder_level)}</td>
+                      <td className="text-right">{naira(i.cost_per_unit)}</td>
+                      <td className="text-right">{naira(i.stock_value)}</td>
+                      <td>{Number(i.quantity) <= 0 ? <Chip tone="red">Out</Chip> : i.is_low ? <Chip tone="amber">Low</Chip> : <Chip tone="green">OK</Chip>}</td>
+                      {isAdmin && (
+                        <td className="whitespace-nowrap text-right">
+                          <button className="btn-ghost btn-sm" onClick={() => setAdjusting(i)}>Update stock</button>
+                          <button className="ml-1 rounded-lg p-1.5 text-muted hover:bg-paper" onClick={() => setEditing(i)} aria-label={`Edit ${i.name}`}><Icon name="edit" className="size-4" /></button>
+                          <button className="rounded-lg p-1.5 text-muted hover:bg-paper hover:text-red-600" onClick={() => remove(i)} aria-label={`Delete ${i.name}`}><Icon name="trash" className="size-4" /></button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {editing && <ItemModal item={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
+      {adjusting && <AdjustModal item={adjusting} onClose={() => setAdjusting(null)} onSaved={() => { setAdjusting(null); load() }} />}
+    </div>
+  )
+}

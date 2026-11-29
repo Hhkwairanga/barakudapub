@@ -1,0 +1,428 @@
+[
+ {
+  "name": "Breakfast",
+  "subtitle": "Start your day on a delicious note.",
+  "icon": "☀",
+  "sort_order": 0,
+  "items": [
+   {
+    "name": "Potato and egg sauce",
+    "price": 4500,
+    "thumb": 0
+   },
+   {
+    "name": "Yam and egg sauce",
+    "price": 4500,
+    "thumb": 1
+   },
+   {
+    "name": "Fried or boiled plantain with egg sauce",
+    "price": 2500,
+    "thumb": 2
+   },
+   {
+    "name": "Sandwich",
+    "price": 7000,
+    "thumb": 3
+   },
+   {
+    "name": "Classic burger",
+    "price": 7000,
+    "thumb": 4
+   },
+   {
+    "name": "Chicken burger",
+    "price": 7000,
+    "thumb": 5
+   },
+   {
+    "name": "Chess burger",
+    "price": 8000,
+    "thumb": 6
+   },
+   {
+    "name": "Moi-moi and custard",
+    "price": 2000,
+    "thumb": 7
+   },
+   {
+    "name": "Indomie and egg",
+    "price": 2500,
+    "thumb": 8
+   }
+  ]
+ },
+ {
+  "name": "Rice, pasta & mains",
+  "subtitle": "Comfort by the plateful.",
+  "icon": "✳",
+  "sort_order": 1,
+  "items": [
+   {
+    "name": "Jollof rice",
+    "price": 3000,
+    "thumb": 9
+   },
+   {
+    "name": "White rice",
+    "price": 2000,
+    "thumb": 10
+   },
+   {
+    "name": "Fried rice",
+    "price": 3000,
+    "thumb": 11
+   },
+   {
+    "name": "Spaghetti — tomato sauce or stir-fried",
+    "price": 3000,
+    "thumb": 12
+   },
+   {
+    "name": "Classic egg fried rice",
+    "price": 4000,
+    "thumb": 13
+   },
+   {
+    "name": "Asun rice",
+    "price": 8000,
+    "thumb": 14
+   },
+   {
+    "name": "Chinese fried rice",
+    "price": 11000,
+    "thumb": 15
+   },
+   {
+    "name": "Oriental rice",
+    "price": 5000,
+    "thumb": 16
+   },
+   {
+    "name": "Jambalaya",
+    "price": 5000,
+    "thumb": 17
+   },
+   {
+    "name": "Chicken Alfredo",
+    "price": 10000,
+    "thumb": 18
+   },
+   {
+    "name": "Seafood pasta",
+    "price": 17000,
+    "thumb": 19
+   },
+   {
+    "name": "Spaghetti Bolognaese",
+    "price": 8000,
+    "thumb": 20
+   },
+   {
+    "name": "Native rice",
+    "price": 3000,
+    "thumb": 21
+   },
+   {
+    "name": "Amala",
+    "price": 1000,
+    "thumb": 22
+   },
+   {
+    "name": "Semovita",
+    "price": 2000,
+    "thumb": 23
+   },
+   {
+    "name": "Pounded yam",
+    "price": 2000,
+    "thumb": 24
+   },
+   {
+    "name": "Egba",
+    "price": 1000,
+    "thumb": 25
+   }
+  ]
+ },
+ {
+  "name": "Soups",
+  "subtitle": "Rich, warming and full of home.",
+  "icon": "≈",
+  "sort_order": 2,
+  "items": [
+   {
+    "name": "Egusi",
+    "price": 4000,
+    "thumb": 26
+   },
+   {
+    "name": "Ogbono",
+    "price": 4000,
+    "thumb": 27
+   },
+   {
+    "name": "Okro",
+    "price": 3500,
+    "thumb": 28
+   },
+   {
+    "name": "Vegetable soup",
+    "price": 4500,
+    "thumb": 29
+   },
+   {
+    "name": "Bitterleaf soup",
+    "price": 3500,
+    "thumb": 30
+   },
+   {
+    "name": "Oha soup",
+    "price": 3500,
+    "thumb": 31
+   },
+   {
+    "name": "Native okro",
+    "price": 3000,
+    "thumb": 32
+   },
+   {
+    "name": "Tauste soup",
+    "price": 3000,
+    "thumb": 33
+   },
+   {
+    "name": "Moringa soup",
+    "price": 3000,
+    "thumb": 34
+   },
+   {
+    "name": "Afang soup",
+    "price": 15000,
+    "thumb": 35
+   },
+   {
+    "name": "Marghi special",
+    "price": 15000,
+    "thumb": 36
+   },
+   {
+    "name": "Local kuka soup",
+    "price": 3000,
+    "thumb": 37
+   },
+   {
+    "name": "Kuka special with chicken",
+    "price": 8000,
+    "thumb": 38
+   },
+   {
+    "name": "Seafood okro",
+    "price": 18000,
+    "thumb": 39
+   },
+   {
+    "name": "Eforiro",
+    "price": 8000,
+    "thumb": 40
+   },
+   {
+    "name": "Ewedu",
+    "price": 1500,
+    "thumb": 41
+   },
+   {
+    "name": "Gbegiri",
+    "price": 1000,
+    "thumb": 42
+   }
+  ]
+ },
+ {
+  "name": "Proteins & sides",
+  "subtitle": "The perfect company for your plate.",
+  "icon": "+",
+  "sort_order": 3,
+  "items": [
+   {
+    "name": "Peppered beef",
+    "price": 3000,
+    "thumb": 43
+   },
+   {
+    "name": "Peppered goat",
+    "price": 4000,
+    "thumb": 44
+   },
+   {
+    "name": "Peppered chicken",
+    "price": 5000,
+    "thumb": 45
+   },
+   {
+    "name": "Peppered fish",
+    "price": 8000,
+    "thumb": 46
+   },
+   {
+    "name": "Spicy gizzard",
+    "price": 4000,
+    "thumb": 47
+   },
+   {
+    "name": "Fried chicken",
+    "price": 4000,
+    "thumb": 48
+   },
+   {
+    "name": "Fried fish",
+    "price": 8000,
+    "thumb": 49
+   },
+   {
+    "name": "Moi-moi",
+    "price": 1500,
+    "thumb": 50
+   },
+   {
+    "name": "French fries",
+    "price": 1500,
+    "thumb": 51
+   },
+   {
+    "name": "Plantain (fried)",
+    "price": 1500,
+    "thumb": 52
+   },
+   {
+    "name": "Boiled plantain",
+    "price": 1500,
+    "thumb": 53
+   }
+  ]
+ },
+ {
+  "name": "Native dishes",
+  "subtitle": "Rooted in tradition. Served with love.",
+  "icon": "❋",
+  "sort_order": 4,
+  "items": [
+   {
+    "name": "Ofadaa rice with Ayamase sauce",
+    "price": 6000,
+    "thumb": 54
+   },
+   {
+    "name": "Nkwobi",
+    "price": 11000,
+    "thumb": 55
+   },
+   {
+    "name": "Isi ewu",
+    "price": 11000,
+    "thumb": 56
+   }
+  ]
+ },
+ {
+  "name": "Sauces",
+  "subtitle": "Sauces & accompaniments for white rice.",
+  "icon": "◒",
+  "sort_order": 5,
+  "items": [
+   {
+    "name": "Chicken sauce",
+    "price": 3000,
+    "thumb": 57
+   },
+   {
+    "name": "Fish sauce",
+    "price": 3000,
+    "thumb": 58
+   },
+   {
+    "name": "Nongolian beef",
+    "price": 3000,
+    "thumb": 59
+   },
+   {
+    "name": "Cream sauce",
+    "price": null,
+    "thumb": 60
+   },
+   {
+    "name": "Sweet & sour sauce",
+    "price": null,
+    "thumb": 61
+   },
+   {
+    "name": "Tomato sauce",
+    "price": null,
+    "thumb": 62
+   }
+  ]
+ },
+ {
+  "name": "Pastries",
+  "subtitle": "A little bite of happiness.",
+  "icon": "◇",
+  "sort_order": 6,
+  "items": [
+   {
+    "name": "Shawarma",
+    "price": 4000,
+    "thumb": 63
+   },
+   {
+    "name": "Meat pie",
+    "price": 1500,
+    "thumb": 64
+   },
+   {
+    "name": "Chicken pie",
+    "price": 1500,
+    "thumb": 65
+   },
+   {
+    "name": "Puff puff",
+    "price": 1000,
+    "thumb": 66
+   },
+   {
+    "name": "Samosa",
+    "price": 1000,
+    "thumb": 67
+   },
+   {
+    "name": "Spring rolls",
+    "price": 1200,
+    "thumb": 68
+   },
+   {
+    "name": "Doughnut",
+    "price": 1000,
+    "thumb": 69
+   },
+   {
+    "name": "Sausage rolls",
+    "price": 1200,
+    "thumb": 70
+   },
+   {
+    "name": "Bread",
+    "price": 2500,
+    "thumb": 71
+   },
+   {
+    "name": "Cup cake",
+    "price": 7000,
+    "thumb": 72
+   },
+   {
+    "name": "Chicken jacket",
+    "price": 2000,
+    "thumb": 73
+   }
+  ]
+ }
+]

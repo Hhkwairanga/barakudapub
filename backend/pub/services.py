@@ -1,0 +1,155 @@
+"""Order placement, payment confirmation, cancellation and stock movements."""
+from collections import defaultdict
+from decimal import Decimal
+
+from django.db import transaction
+from django.utils import timezone
+
+from .models import InventoryItem, MenuItem, Order, OrderItem, Sale, StockMovement, money, vat_rate
+
+
+class OrderError(Exception):
+    def __init__(self, message, field=None):
+        super().__init__(message)
+        self.field = field
+
+
+def move_stock(item, change, kind, user=None, note="", order=None, unit_cost=None):
+    """Apply a signed change to an inventory item (row locked) and log it."""
+    item = InventoryItem.objects.select_for_update().get(pk=item.pk)
+    item.quantity = item.quantity + Decimal(change)
+    if kind == StockMovement.Kind.RESTOCK and unit_cost is not None:
+        item.cost_per_unit = unit_cost
+    item.save(update_fields=["quantity", "cost_per_unit", "updated_at"])
+    return StockMovement.objects.create(
+        item=item, kind=kind, change=change, balance_after=item.quantity, note=note[:200],
+        order=order, created_by=user if user and user.is_authenticated else None, unit_cost=unit_cost,
+    )
+
+
+@transaction.atomic
+def place_order(*, customer_name, lines, customer_phone="", order_type=Order.Type.DINE_IN, table_number="",
+                note="", user=None):
+    """Create an order, record its sale (awaiting payment) and deduct ingredient stock.
+
+    ``lines`` is a list of ``{"menu_item": id, "quantity": n}``. Duplicate items are merged.
+    """
+    if not lines:
+        raise OrderError("Add at least one dish to your order.", "items")
+    qty_by_id = defaultdict(int)
+    for line in lines:
+        qty_by_id[int(line["menu_item"])] += int(line["quantity"])
+    items = {
+        m.pk: m
+        for m in MenuItem.objects.select_related("category")
+        .prefetch_related("components__inventory_item")
+        .filter(pk__in=qty_by_id)
+    }
+    missing = set(qty_by_id) - set(items)
+    if missing:
+        raise OrderError("Some dishes are no longer on the menu. Please refresh.", "items")
+
+    # Check combined ingredient demand across all lines.
+    demand = defaultdict(Decimal)
+    for pk, qty in qty_by_id.items():
+        item = items[pk]
+        if not (item.is_available and item.category.is_active and item.price > 0):
+            raise OrderError(f"{item.name} is not available right now.", "items")
+        for comp in item.components.all():
+            demand[comp.inventory_item_id] += comp.quantity * qty
+    if demand:
+        stock = {i.pk: i for i in InventoryItem.objects.select_for_update().filter(pk__in=demand)}
+        for inv_id, needed in demand.items():
+            if stock[inv_id].quantity < needed:
+                names = [items[pk].name for pk in qty_by_id if any(c.inventory_item_id == inv_id for c in items[pk].components.all())]
+                raise OrderError(f"Sorry, we don't have enough stock for {', '.join(names)}.", "items")
+
+    order = Order.objects.create(
+        customer_name=customer_name.strip(), customer_phone=customer_phone.strip(), order_type=order_type,
+        table_number=table_number.strip(), note=note.strip(), placed_by=user if user and user.is_authenticated else None,
+    )
+    gross = Decimal(0)
+    subtotal = Decimal(0)
+    for pk, qty in qty_by_id.items():
+        item = items[pk]
+        unit = item.effective_price
+        line_total = money(unit * qty)
+        OrderItem.objects.create(
+            order=order, menu_item=item, name=item.name, category_name=item.category.name,
+            unit_price=unit, original_price=item.price, quantity=qty, line_total=line_total,
+        )
+        gross += money(item.price * qty)
+        subtotal += line_total
+    for inv_id, needed in demand.items():
+        move_stock(stock[inv_id], -needed, StockMovement.Kind.SALE, user=user, note=f"Order {order.code}", order=order)
+
+    rate = vat_rate()
+    vat = money(subtotal * rate / Decimal(100))
+    Sale.objects.create(
+        order=order, gross_amount=money(gross), discount_total=money(gross - subtotal), subtotal=money(subtotal),
+        vat_rate=rate, vat_amount=vat, total=money(subtotal + vat),
+    )
+    return order
+
+
+@transaction.atomic
+def confirm_payment(sale, *, user, method, amount_tendered=None, reference=""):
+    sale = Sale.objects.select_for_update().select_related("order").get(pk=sale.pk)
+    if sale.payment_status != Sale.PaymentStatus.PENDING:
+        raise OrderError(f"This sale is already {sale.get_payment_status_display().lower()}.")
+    if method not in Sale.Method.values:
+        raise OrderError("Choose a valid payment method.", "payment_method")
+    if method == Sale.Method.CASH:
+        if amount_tendered is None:
+            amount_tendered = sale.total
+        amount_tendered = money(amount_tendered)
+        if amount_tendered < sale.total:
+            raise OrderError("Amount tendered is less than the total.", "amount_tendered")
+        sale.amount_tendered = amount_tendered
+        sale.change_due = money(amount_tendered - sale.total)
+    elif method == Sale.Method.TRANSFER and not reference.strip():
+        raise OrderError("Enter the transfer reference.", "payment_reference")
+    sale.payment_method = method
+    sale.payment_reference = reference.strip()
+    sale.payment_status = Sale.PaymentStatus.PAID
+    sale.confirmed_by = user
+    sale.paid_at = timezone.now()
+    sale.save()
+    return sale
+
+
+@transaction.atomic
+def cancel_order(order, *, user, reason=""):
+    order = Order.objects.select_for_update().get(pk=order.pk)
+    sale = getattr(order, "sale", None)
+    if order.status == Order.Status.CANCELLED:
+        raise OrderError("Order is already cancelled.")
+    if sale and sale.payment_status == Sale.PaymentStatus.PAID:
+        raise OrderError("Paid orders cannot be cancelled. Refund it first.")
+    for mv in order.stock_movements.filter(kind=StockMovement.Kind.SALE):
+        move_stock(mv.item, -mv.change, StockMovement.Kind.RETURN, user=user, note=f"Cancelled {order.code}", order=order)
+    order.status = Order.Status.CANCELLED
+    order.save(update_fields=["status", "updated_at"])
+    if sale:
+        sale.payment_status = Sale.PaymentStatus.VOID
+        sale.void_reason = reason[:200]
+        sale.save(update_fields=["payment_status", "void_reason"])
+    return order
+
+
+ORDER_FLOW = {
+    Order.Status.PLACED: {Order.Status.PREPARING, Order.Status.READY},
+    Order.Status.PREPARING: {Order.Status.READY},
+    Order.Status.READY: {Order.Status.COMPLETED},
+}
+
+
+def advance_order(order, new_status):
+    allowed = ORDER_FLOW.get(order.status, set())
+    if new_status not in allowed:
+        raise OrderError(f"Cannot move an order from {order.get_status_display()} to {new_status.title()}.")
+    if new_status == Order.Status.COMPLETED and order.sale.payment_status != Sale.PaymentStatus.PAID:
+        raise OrderError("Confirm payment before completing the order.")
+    order.status = new_status
+    order.save(update_fields=["status", "updated_at"])
+    return order
