@@ -38,6 +38,18 @@ class SaleAdmin(admin.ModelAdmin):
 @admin.register(InventoryItem)
 class InventoryItemAdmin(admin.ModelAdmin):
     list_display = ("name", "quantity", "unit", "reorder_level", "cost_per_unit")
+    readonly_fields = ("quantity", "unit", "kitchen_managed")
 
 
-admin.site.register([Category, StaffProfile, StockMovement])
+@admin.register(StockMovement)
+class StockMovementAdmin(admin.ModelAdmin):
+    list_display = ("id", "item", "kind", "change", "balance_after", "recipient", "created_at")
+    def has_add_permission(self, request):
+        return False
+    def has_change_permission(self, request, obj=None):
+        return False
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+admin.site.register([Category, StaffProfile])

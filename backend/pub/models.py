@@ -124,6 +124,8 @@ class MenuItem(models.Model):
         """Ingredients that cannot cover ``quantity`` portions: [(component, needed)]."""
         short = []
         for comp in self.components.all():
+            if comp.inventory_item.kitchen_managed:
+                continue
             needed = comp.quantity * quantity
             if comp.inventory_item.quantity < needed:
                 short.append((comp, needed))
@@ -155,6 +157,7 @@ class InventoryItem(models.Model):
     quantity = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     reorder_level = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     cost_per_unit = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    kitchen_managed = models.BooleanField(default=False)
     supplier = models.CharField(max_length=120, blank=True)
     is_active = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -191,12 +194,19 @@ class RecipeComponent(models.Model):
 class StockMovement(models.Model):
     class Kind(models.TextChoices):
         RESTOCK = "RESTOCK", "Restock"
+        ISSUE = "ISSUE", "Issued to kitchen"
+        KITCHEN_BACK = "KITCHEN_BACK", "Returned from kitchen"
         SALE = "SALE", "Used by sale"
         RETURN = "RETURN", "Returned (cancelled order)"
         WASTE = "WASTE", "Waste / spoilage"
         ADJUSTMENT = "ADJUSTMENT", "Stock count adjustment"
 
-    item = models.ForeignKey(InventoryItem, on_delete=models.CASCADE, related_name="movements")
+    item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, related_name="movements")
+    recipient = models.CharField(max_length=120, blank=True)
+    issuer_name = models.CharField(max_length=150, blank=True)
+    item_name_snapshot = models.CharField(max_length=120, blank=True)
+    unit_snapshot = models.CharField(max_length=10, blank=True)
+    source_issue = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="kitchen_returns")
     kind = models.CharField(max_length=12, choices=Kind.choices)
     change = models.DecimalField(max_digits=12, decimal_places=3, help_text="Signed change in quantity")
     balance_after = models.DecimalField(max_digits=12, decimal_places=3)
@@ -212,7 +222,7 @@ class StockMovement(models.Model):
 
 def new_order_code():
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    return "BK-" + "".join(secrets.choice(alphabet) for _ in range(6))
+    return "BK-" + "".join(secrets.choice(alphabet) for _ in range(16))
 
 
 class Order(models.Model):
@@ -227,7 +237,7 @@ class Order(models.Model):
         DINE_IN = "DINE_IN", "Dine in"
         TAKEAWAY = "TAKEAWAY", "Takeaway"
 
-    code = models.CharField(max_length=12, unique=True, default=new_order_code, editable=False)
+    code = models.CharField(max_length=32, unique=True, default=new_order_code, editable=False)
     customer_name = models.CharField(max_length=100)
     customer_phone = models.CharField(max_length=30, blank=True)
     order_type = models.CharField(max_length=10, choices=Type.choices, default=Type.DINE_IN)

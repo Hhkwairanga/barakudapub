@@ -35,7 +35,7 @@ export function PublicFooter() {
         </div>
         <div className="text-sm text-paper/60 md:text-right">
           <p>&copy; {new Date().getFullYear()} Barakuda Pub. All rights reserved.</p>
-          <p className="mt-2">Designed &amp; developed by <a href="https://home.sahabs.tech" target="_blank" rel="noreferrer" className="underline hover:text-white">Sahab Technology Integrated Limited</a></p>
+          <p className="mt-2">Designed &amp; developed by <a href="https://sahaabs.com" target="_blank" rel="noreferrer" className="underline hover:text-white">Sahab Technology Integrated Limited</a></p>
           <Link to="/staff" className="mt-4 inline-block text-xs text-paper/40 hover:text-paper/80">Staff sign in</Link>
         </div>
       </div>

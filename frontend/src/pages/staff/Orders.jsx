@@ -5,6 +5,8 @@ import { useAuth } from '../../lib/auth'
 import { naira } from '../../lib/pricing'
 import { Empty, ErrorBox, Field, Icon, Loading, Modal, PageHeader, Spinner, StatusChip, toast } from '../../components/ui'
 
+import OrderReceipt, { canPrintReceipt } from '../../components/OrderReceipt'
+
 const NEXT = { PLACED: ['PREPARING', 'Start preparing'], PREPARING: ['READY', 'Mark ready'], READY: ['COMPLETED', 'Complete'] }
 const FILTERS = [
   ['active', 'Active'], ['unpaid', 'Awaiting payment'], ['PLACED', 'New'], ['PREPARING', 'Preparing'], ['READY', 'Ready'], ['done', 'Completed'], ['CANCELLED', 'Cancelled'],
@@ -78,7 +80,7 @@ function PaymentModal({ order, onClose, onDone }) {
   )
 }
 
-function OrderCard({ order, canPay, onPay, onStatus, onCancel, busy }) {
+function OrderCard({ order, canPay, onPay, onStatus, onCancel, onReceipt, busy }) {
   const next = NEXT[order.status]
   const paid = order.sale?.payment_status === 'PAID'
   const blockedComplete = next?.[0] === 'COMPLETED' && !paid
@@ -101,6 +103,7 @@ function OrderCard({ order, canPay, onPay, onStatus, onCancel, busy }) {
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-line pt-3">
         <p className="font-serif text-lg font-semibold">{naira(order.sale?.total)}</p>
         <div className="flex flex-wrap justify-end gap-1.5">
+          {canPrintReceipt(order) && <button className="btn-ghost btn-sm" onClick={() => onReceipt(order)}><Icon name="receipt" className="size-4" />Print receipt</button>}
           {canPay && order.sale?.payment_status === 'PENDING' && order.status !== 'CANCELLED' && (
             <button className="btn-ember btn-sm" onClick={() => onPay(order)}><Icon name="cash" className="size-4" />Confirm payment</button>
           )}
@@ -123,6 +126,7 @@ export default function Orders() {
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [paying, setPaying] = useState(null)
+  const [receipt, setReceipt] = useState(null)
   const [busyId, setBusyId] = useState(null)
 
   const apiParams = useMemo(() => {
@@ -178,9 +182,10 @@ export default function Orders() {
         <div className="card"><Empty icon="receipt" title="No orders here">Orders placed from the menu will show up here.</Empty></div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {orders.map(o => <OrderCard key={o.id} order={o} canPay={isCashier} busy={busyId === o.id} onPay={setPaying} onStatus={setStatus} onCancel={cancel} />)}
+          {orders.map(o => <OrderCard key={o.id} order={o} canPay={isCashier} busy={busyId === o.id} onPay={setPaying} onStatus={setStatus} onCancel={cancel} onReceipt={setReceipt} />)}
         </div>
       )}
+      {receipt && <OrderReceipt order={receipt} onClose={() => setReceipt(null)} />}
       {paying && <PaymentModal order={paying} onClose={() => setPaying(null)} onDone={(o) => { replace(o); setPaying(null) }} />}
     </div>
   )

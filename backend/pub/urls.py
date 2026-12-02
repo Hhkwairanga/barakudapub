@@ -12,6 +12,7 @@ router.register("inventory", views.InventoryItemViewSet, basename="inventory")
 router.register("staff", views.StaffViewSet, basename="staff")
 
 urlpatterns = [
+    path("health/", views.HealthView.as_view(), name="health"),
     path("menu/", views.PublicMenuView.as_view(), name="public-menu"),
     path("order/", views.PlaceOrderView.as_view(), name="place-order"),
     path("order/<str:code>/", views.TrackOrderView.as_view(), name="track-order"),

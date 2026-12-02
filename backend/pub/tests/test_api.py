@@ -2,7 +2,8 @@ import shutil
 import tempfile
 from datetime import timedelta
 from decimal import Decimal
-from io import StringIO
+from io import StringIO, BytesIO
+from PIL import Image
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -16,8 +17,9 @@ from pub.models import Category, InventoryItem, MenuItem, Order, RecipeComponent
 
 User = get_user_model()
 MEDIA = tempfile.mkdtemp(prefix="barakuda-test-media-")
-PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
-       b"\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82")
+_png = BytesIO()
+Image.new("RGB", (1, 1), "white").save(_png, format="PNG")
+PNG = _png.getvalue()
 
 
 def make_staff(username, role):

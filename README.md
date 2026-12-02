@@ -34,43 +34,79 @@ adjustments with a full movement history; low-stock alerts. Link stock to dishes
 **Sales**: revenue, average order, pending payments, discounts and VAT for any date range, revenue by day,
 payment-method split, best sellers, sales register and CSV export.
 
-## Run locally
+## Run and test locally (macOS / Linux)
 
-Backend (Python 3.9+):
-
-```bash
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-python manage.py migrate
-python manage.py seed_menu --with-inventory   # 74 dishes with thumbnails + starter stock
-python manage.py createsuperuser              # superusers are Admins in the staff area
-python manage.py runserver
-python manage.py test                         # backend tests
-```
-
-Frontend (Node 18+), in another terminal:
+Use the isolated runner from the repository root. Requires Python 3.12+ and Node.js 20.19+ with npm.
 
 ```bash
-cd frontend
-npm install
-npm run dev      # http://localhost:5173 (proxies /api and /media to Django on :8000)
-npm test         # unit tests
-npm run build    # production bundle in frontend/dist
+./scripts/dev.sh setup   # virtualenv, locked frontend dependencies, local DB, seed menu/stock
+./scripts/dev.sh check   # Django checks + migrations check + backend/frontend tests + build
+./scripts/dev.sh admin   # create your own admin; password is prompted, never hard-coded
+./scripts/dev.sh run     # start API and React together; Ctrl+C stops both
 ```
 
-Staff sign in at `/staff/login`. Add cashier and kitchen accounts from **Staff** in the admin area.
+Menu: http://127.0.0.1:5173 · Staff login: http://127.0.0.1:5173/staff/login
 
-## Deployment notes
+If Python is not on PATH, prefix commands with `PYTHON_BIN=/absolute/path/to/python3.12`.
+After setup, the script automatically uses `.local-test/venv/bin/python`.
+The runner rejects Python versions older than 3.12 and refuses to run as root.
 
-- Set `DJANGO_DEBUG=0`, a strong `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS`.
-- Serve `frontend/dist` as a single-page app and route `/api/` and `/media/` to Django (e.g. Nginx +
-  Gunicorn). Uploaded thumbnails live in `backend/media/`; back it up or use object storage.
-- SQLite is fine for a single site; switch `DATABASES` to PostgreSQL for heavier use.
-- GitHub Pages only serves the static menu at the root; the web app needs a server.
+### Isolation and limits
+
+- Servers bind only to `127.0.0.1`, on ports 8000 and 5173. Busy ports fail instead of moving
+  to another port or killing existing processes. One runner at a time is allowed.
+- The database, uploaded/seeded thumbnails, virtualenv and random secret live in git-ignored
+  `.local-test/`. The directory is owner-only and the secret file has mode `600`.
+- Existing `backend/.env`, `backend/db.sqlite3` and `backend/media/` are not overwritten.
+  Local settings force the test database, secret, origins and host restrictions. Debug error pages
+  are disabled; a dedicated local URL configuration serves test thumbnails.
+- `setup` uses `npm ci --ignore-scripts` with the committed lockfile and installs the backend's
+  declared requirements into its own virtualenv. Backend dependency versions are still ranges,
+  not a reproducible lockfile. Setup requires network access to package registries.
+- Rerunning setup applies migrations and creates missing seed data without resetting existing prices
+  or inventory. `check` uses Django's separate temporary test database.
+- No shared admin password is created. Use `admin` interactively, then create cashier/kitchen users
+  in the staff area. The runner does not change GitHub Pages or deploy this full-stack app.
+
+This is a guarded local development environment, not a production server or a security audit.
+Do not expose the development ports through a tunnel. The staff UI stores its token in browser
+localStorage; sign out after testing on a shared browser. The Django admin CSS is not served in this
+DEBUG=False runner; use the React staff UI for application testing.
+
+## Production deployment
+
+The `production` branch targets **barakuda.ng** on **nyscserver** using its existing
+Hestia/Nginx and PostgreSQL installation, with a dedicated Gunicorn systemd service.
+Docker is not required. See [the production runbook](deploy/README.md) for setup,
+release verification, backups and rollback. Domain registration/DNS and TLS are
+required before public launch. GitHub Pages only serves the legacy static menu.
 
 ## Legacy static menu
 
 Run `python3 -m http.server 4173` at the repository root to preview the original static menu.
 `menu.js` was used to seed the database (`backend/seed/menu.json`, thumbnails cropped from `assets/`).
+
+### Store-to-kitchen issues
+
+In the staff app, an admin opens **Inventory → Issue to kitchen** beside an item,
+then enters the quantity, kitchen collector's name and purpose. The staff account,
+time, reference, stock change and resulting store balance are recorded automatically.
+The first issue switches that item to kitchen-managed stock: future orders neither
+check nor deduct its store balance. Other items retain their existing order deductions.
+Manage dish availability manually on the Menu page for kitchen-managed ingredients.
+Historical order deductions still reverse if those older orders are cancelled.
+
+Use **Movement history → Kitchen issues → Record return** for unused goods returned
+to the store. Each return links to its original issue and cannot exceed the quantity
+not already returned. The collector/returner name is entered by the issuing admin;
+it is not a separate recipient login or electronic acknowledgement.
+History supports movement-type filters and pagination. Items with history cannot be
+deleted, their units cannot be changed through the API, and movement records are
+read-only in Django admin. Item and issuer names are snapshotted on new movements.
+Back up the database regularly; this is an application audit trail, not protection
+against someone with direct database access.
+
+Apply Django migrations before serving the updated app. For the isolated local test
+setup, stop the running development command and run `./scripts/dev.sh run` again;
+the runner checks migrations and restarts the backend with the latest code. The
+kitchen-issue migration has already been applied to this local test database.

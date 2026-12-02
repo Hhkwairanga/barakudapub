@@ -48,3 +48,6 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+.receipt-preview-scroll { overflow-x: auto; padding: 12px; background: #e7e5df; border-radius: 12px; }
+.receipt-preview-frame { display: block; border: 0; margin: 0 auto; max-width: none; background: white; box-shadow: 0 2px 12px #00000015; }

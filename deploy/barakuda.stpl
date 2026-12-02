@@ -1,0 +1,37 @@
+server {
+    listen %ip%:%proxy_ssl_port% ssl;
+    server_name %domain_idn% %alias_idn%;
+    ssl_certificate %ssl_pem%;
+    ssl_certificate_key %ssl_key%;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
+    root /opt/barakuda/current/frontend/dist;
+    index index.html;
+    client_max_body_size 6m;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+    add_header X-Frame-Options DENY always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    location ~ /\.(?!well-known/) { deny all; }
+    location ~ ^/(api|admin)(/|$) {
+        proxy_pass http://127.0.0.1:8010;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 35s;
+        proxy_hide_header X-Powered-By;
+    }
+    location /static/ { alias /opt/barakuda/current/backend/staticfiles/; }
+    location /media/ {
+        alias /var/lib/barakuda/media/;
+        autoindex off;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+    }
+    location /assets/ { try_files $uri =404; expires 7d; }
+    location = /index.html { expires -1; }
+    location / { try_files $uri $uri/ /index.html; }
+    include %home%/%user%/conf/web/%domain%/nginx.ssl.conf_*;
+}

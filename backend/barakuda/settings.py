@@ -41,6 +41,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "pub.middleware.PrivateAPIResponses",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -93,12 +94,12 @@ MEDIA_ROOT = BASE_DIR / os.environ.get("MEDIA_DIR", "media")
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.TokenAuthentication"],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["pub.authentication.ExpiringTokenAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "pub.pagination.StandardPagination",
     "PAGE_SIZE": 25,
     "DEFAULT_FILTER_BACKENDS": ["rest_framework.filters.SearchFilter", "rest_framework.filters.OrderingFilter"],
-    "DEFAULT_THROTTLE_RATES": {"orders": os.environ.get("ORDER_THROTTLE", "30/hour")},
+    "DEFAULT_THROTTLE_RATES": {"orders": os.environ.get("ORDER_THROTTLE", "30/hour"), "login": "10/min", "tracking": "60/min"},
 }
 
 CORS_ALLOWED_ORIGINS = [o for o in os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o]
@@ -107,3 +108,5 @@ CORS_ALLOWED_ORIGINS = [o for o in os.environ.get("CORS_ALLOWED_ORIGINS", "http:
 PUB_VAT_RATE = os.environ.get("PUB_VAT_RATE", "7.5")  # percent, as on the printed menu
 PUB_CURRENCY = "NGN"
 PUB_MAX_THUMBNAIL_BYTES = int(os.environ.get("PUB_MAX_THUMBNAIL_BYTES", 5 * 1024 * 1024))
+
+STAFF_TOKEN_HOURS = 12

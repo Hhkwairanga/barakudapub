@@ -4,6 +4,8 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import authenticate, get_user_model
+from django.db import transaction, connection
+from django.core.cache import cache
 from django.db.models import Count, F, Prefetch, Q, Sum
 from django.http import HttpResponse
 from django.utils import timezone
@@ -21,10 +23,17 @@ from .permissions import IsAdmin, IsCashierOrAdmin, IsStaff, StaffReadAdminWrite
 from .serializers import (
     CategorySerializer, ConfirmPaymentSerializer, InventoryItemSerializer, MenuItemAdminSerializer, OrderSerializer,
     PlaceOrderSerializer, PublicCategorySerializer, PublicOrderSerializer, SaleSerializer, StaffSerializer,
-    StockAdjustSerializer, StockMovementSerializer,
+    StockAdjustSerializer, StockMovementSerializer, KitchenMovementSerializer,
 )
 
 User = get_user_model()
+
+
+def csv_safe(value):
+    if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+        return "'" + value
+    return value
+
 
 
 def order_error_response(exc):
@@ -50,7 +59,8 @@ def date_range(request, default_days=None):
 class LoginView(APIView):
     permission_classes = [permissions.AllowAny]
     throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "orders"
+    throttle_scope = "login"
+    authentication_classes = []
 
     def post(self, request):
         user = authenticate(username=request.data.get("username", ""), password=request.data.get("password", ""))
@@ -58,7 +68,8 @@ class LoginView(APIView):
             return Response({"detail": "Incorrect username or password."}, status=400)
         if role_of(user) is None:
             return Response({"detail": "This account does not have staff access."}, status=403)
-        token, _ = Token.objects.get_or_create(user=user)
+        Token.objects.filter(user=user).delete()
+        token = Token.objects.create(user=user)
         user.last_login = timezone.now()
         user.save(update_fields=["last_login"])
         return Response({"token": token.key, "user": StaffSerializer(user).data})
@@ -116,6 +127,8 @@ class PlaceOrderView(APIView):
 class TrackOrderView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "tracking"
 
     def get(self, request, code):
         order = Order.objects.select_related("sale").prefetch_related("items").filter(code=code.upper()).first()
@@ -321,7 +334,7 @@ class SaleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
         w.writerow(["Order", "Date", "Customer", "Type", "Table", "Items", "Gross", "Discount", "Subtotal", "VAT",
                     "Total", "Status", "Method", "Reference", "Confirmed by", "Paid at"])
         for s in qs:
-            w.writerow([
+            w.writerow([csv_safe(value) for value in [
                 s.order.code, timezone.localtime(s.created_at).strftime("%Y-%m-%d %H:%M"), s.order.customer_name,
                 s.order.get_order_type_display(), s.order.table_number,
                 "; ".join(f"{i.quantity}x {i.name}" for i in s.order.items.all()),
@@ -329,7 +342,7 @@ class SaleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
                 s.get_payment_method_display() if s.payment_method else "", s.payment_reference,
                 (s.confirmed_by.get_username() if s.confirmed_by else ""),
                 timezone.localtime(s.paid_at).strftime("%Y-%m-%d %H:%M") if s.paid_at else "",
-            ])
+            ]])
         return resp
 
 
@@ -360,13 +373,17 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         item = self.get_object()
+        if item.movements.exists():
+            return Response({"detail": "This item has stock history and cannot be deleted."}, status=400)
         if item.used_in.exists():
             return Response({"detail": "This item is used in dish recipes. Remove it from those dishes first."}, status=400)
         return super().destroy(request, *args, **kwargs)
 
     @decorators.action(detail=True, methods=["post"], permission_classes=[IsAdmin])
+    @transaction.atomic
     def adjust(self, request, pk=None):
         item = self.get_object()
+        item = InventoryItem.objects.select_for_update().get(pk=item.pk)
         ser = StockAdjustSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
@@ -382,9 +399,37 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
         services.move_stock(item, change, kind, user=request.user, note=d.get("note", ""), unit_cost=d.get("unit_cost"))
         return Response(self.get_serializer(self.get_queryset().get(pk=item.pk)).data)
 
+    @decorators.action(detail=True, methods=["post"], permission_classes=[IsAdmin], url_path="kitchen")
+    @transaction.atomic
+    def kitchen(self, request, pk=None):
+        item = self.get_object()
+        item = InventoryItem.objects.select_for_update().get(pk=item.pk)
+        ser = KitchenMovementSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = ser.validated_data
+        source = None
+        if d.get("source_issue"):
+            source = StockMovement.objects.select_for_update().filter(pk=d["source_issue"], item=item, kind="ISSUE").first()
+            if not source:
+                return Response({"source_issue": ["Select a kitchen issue for this item."]}, status=400)
+            returned = source.kitchen_returns.aggregate(total=Sum("change"))["total"] or Decimal(0)
+            if d["quantity"] > -source.change - returned:
+                return Response({"quantity": ["Cannot return more than the outstanding issued quantity."]}, status=400)
+            kind, change = StockMovement.Kind.KITCHEN_BACK, d["quantity"]
+        else:
+            if not item.is_active:
+                return Response({"detail": "This stock item is inactive."}, status=400)
+            if d["quantity"] > item.quantity:
+                return Response({"quantity": ["Cannot issue more than the store balance."]}, status=400)
+            item.kitchen_managed = True
+            item.save(update_fields=["kitchen_managed"])
+            kind, change = StockMovement.Kind.ISSUE, -d["quantity"]
+        movement = services.move_stock(item, change, kind, user=request.user, recipient=d["recipient"], note=d["note"], source_issue=source)
+        return Response(StockMovementSerializer(movement).data, status=201)
+
     @decorators.action(detail=False, methods=["get"])
     def movements(self, request):
-        qs = StockMovement.objects.select_related("item", "order", "created_by")
+        qs = StockMovement.objects.select_related("item", "order", "created_by").prefetch_related("kitchen_returns")
         if request.query_params.get("item"):
             qs = qs.filter(item_id=request.query_params["item"])
         if request.query_params.get("kind"):
@@ -439,3 +484,18 @@ class DashboardView(APIView):
                 "discounted": MenuItem.objects.exclude(discount_type=MenuItem.DiscountType.NONE).count(),
             },
         })
+
+
+class HealthView(APIView):
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+            cache.get("health")
+        except Exception:
+            return Response({"status": "unavailable"}, status=503)
+        return Response({"status": "ok"})

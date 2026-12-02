@@ -14,7 +14,8 @@ class OrderError(Exception):
         self.field = field
 
 
-def move_stock(item, change, kind, user=None, note="", order=None, unit_cost=None):
+@transaction.atomic
+def move_stock(item, change, kind, user=None, note="", order=None, unit_cost=None, recipient="", source_issue=None):
     """Apply a signed change to an inventory item (row locked) and log it."""
     item = InventoryItem.objects.select_for_update().get(pk=item.pk)
     item.quantity = item.quantity + Decimal(change)
@@ -24,6 +25,8 @@ def move_stock(item, change, kind, user=None, note="", order=None, unit_cost=Non
     return StockMovement.objects.create(
         item=item, kind=kind, change=change, balance_after=item.quantity, note=note[:200],
         order=order, created_by=user if user and user.is_authenticated else None, unit_cost=unit_cost,
+        recipient=recipient, source_issue=source_issue, item_name_snapshot=item.name, unit_snapshot=item.unit,
+        issuer_name=(user.get_full_name() or user.get_username()) if user and user.is_authenticated else "",
     )
 
 
@@ -56,9 +59,11 @@ def place_order(*, customer_name, lines, customer_phone="", order_type=Order.Typ
         if not (item.is_available and item.category.is_active and item.price > 0):
             raise OrderError(f"{item.name} is not available right now.", "items")
         for comp in item.components.all():
-            demand[comp.inventory_item_id] += comp.quantity * qty
+            if not comp.inventory_item.kitchen_managed:
+                demand[comp.inventory_item_id] += comp.quantity * qty
     if demand:
-        stock = {i.pk: i for i in InventoryItem.objects.select_for_update().filter(pk__in=demand)}
+        stock = {i.pk: i for i in InventoryItem.objects.select_for_update().filter(pk__in=demand).order_by("pk")}
+        demand = {pk: qty for pk, qty in demand.items() if not stock[pk].kitchen_managed}
         for inv_id, needed in demand.items():
             if stock[inv_id].quantity < needed:
                 names = [items[pk].name for pk in qty_by_id if any(c.inventory_item_id == inv_id for c in items[pk].components.all())]
@@ -94,7 +99,9 @@ def place_order(*, customer_name, lines, customer_phone="", order_type=Order.Typ
 
 @transaction.atomic
 def confirm_payment(sale, *, user, method, amount_tendered=None, reference=""):
-    sale = Sale.objects.select_for_update().select_related("order").get(pk=sale.pk)
+    # All payment/status changes lock the order first, then its sale.
+    Order.objects.select_for_update().get(pk=sale.order_id)
+    sale = Sale.objects.select_for_update().get(pk=sale.pk)
     if sale.payment_status != Sale.PaymentStatus.PENDING:
         raise OrderError(f"This sale is already {sale.get_payment_status_display().lower()}.")
     if method not in Sale.Method.values:
@@ -121,7 +128,7 @@ def confirm_payment(sale, *, user, method, amount_tendered=None, reference=""):
 @transaction.atomic
 def cancel_order(order, *, user, reason=""):
     order = Order.objects.select_for_update().get(pk=order.pk)
-    sale = getattr(order, "sale", None)
+    sale = Sale.objects.select_for_update().filter(order=order).first()
     if order.status == Order.Status.CANCELLED:
         raise OrderError("Order is already cancelled.")
     if sale and sale.payment_status == Sale.PaymentStatus.PAID:
@@ -144,7 +151,9 @@ ORDER_FLOW = {
 }
 
 
+@transaction.atomic
 def advance_order(order, new_status):
+    order = Order.objects.select_for_update().get(pk=order.pk)
     allowed = ORDER_FLOW.get(order.status, set())
     if new_status not in allowed:
         raise OrderError(f"Cannot move an order from {order.get_status_display()} to {new_status.title()}.")

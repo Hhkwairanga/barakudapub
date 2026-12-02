@@ -13,3 +13,6 @@ backend/db.sqlite3
 backend/media/
 backend/staticfiles/
 frontend/dist/
+
+# Isolated local test runner
+.local-test/

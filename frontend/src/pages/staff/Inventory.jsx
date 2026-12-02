@@ -94,31 +94,79 @@ function AdjustModal({ item, onClose, onSaved }) {
   )
 }
 
-function Movements() {
+export function KitchenModal({ item, source, onClose, onSaved }) {
+  const [quantity, setQuantity] = useState('')
+  const [recipient, setRecipient] = useState('')
+  const [note, setNote] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const returning = Boolean(source)
+  const submit = async e => {
+    e.preventDefault()
+    setBusy(true); setError('')
+    try {
+      const movement = await api(`inventory/${item.id}/kitchen/`, { method: 'POST', body: {
+        quantity, recipient, note, ...(source ? { source_issue: source.id } : {}),
+      } })
+      toast(`${returning ? 'Return' : 'Kitchen issue'} recorded · ${movement.reference}`)
+      onSaved()
+    } catch (e) { setError(e.message) } finally { setBusy(false) }
+  }
+  return <Modal title={returning ? 'Return from kitchen' : 'Issue to kitchen'} onClose={onClose} footer={<>
+    <button className="btn-ghost" onClick={onClose}>Cancel</button>
+    <button form="kitchen-movement" className="btn-primary" disabled={busy}>{busy && <Spinner />}{returning ? 'Record return' : 'Record issue'}</button>
+  </>}>
+    <form id="kitchen-movement" onSubmit={submit} className="space-y-4">
+      <div className="rounded-xl bg-paper p-4"><p className="font-semibold">{item.name}</p><p className="mt-1 text-sm text-muted">{returning ? `${source.reference} · ${qty(source.returnable_quantity)} ${item.unit} available to return` : `Store balance: ${qty(item.quantity)} ${item.unit}`}</p></div>
+      {!returning && <p className="text-sm text-muted">This deducts from the store. Orders will no longer deduct this item. Record future kitchen collections here, and manage dish availability on the Menu page.</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <Field label={`Quantity (${item.unit})`} id="k-qty"><input id="k-qty" className="input" type="number" min="0.001" step="0.001" max={returning ? source.returnable_quantity : item.quantity} value={quantity} onChange={e => setQuantity(e.target.value)} required /></Field>
+      <Field label={returning ? 'Returned by (kitchen staff)' : 'Collected by (kitchen staff)'} id="k-recipient"><input id="k-recipient" className="input" maxLength={120} value={recipient} onChange={e => setRecipient(e.target.value)} required /></Field>
+      <Field label={returning ? 'Reason for return' : 'Purpose / notes'} id="k-note"><input id="k-note" className="input" maxLength={200} value={note} onChange={e => setNote(e.target.value)} required placeholder={returning ? 'Unused stock returned to store' : 'Lunch preparation'} /></Field>
+      <p className="text-xs text-muted">Your staff account and the current time are recorded automatically. Saved movements cannot be edited or deleted.</p>
+    </form>
+  </Modal>
+}
+
+function Movements({ isAdmin }) {
   const [rows, setRows] = useState(null)
-  useEffect(() => { api('inventory/movements/', { params: { page_size: 50 } }).then(d => setRows(results(d))).catch(() => setRows([])) }, [])
-  if (!rows) return <Loading />
-  if (!rows.length) return <Empty icon="box" title="No stock movements yet" />
-  const tone = { RESTOCK: 'green', SALE: 'blue', RETURN: 'gray', WASTE: 'red', ADJUSTMENT: 'amber' }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full">
-        <thead className="table-head border-b border-line bg-paper/60"><tr><th>When</th><th>Item</th><th>Type</th><th className="!text-right">Change</th><th className="!text-right">Balance</th><th>Note</th></tr></thead>
-        <tbody className="divide-y divide-line">
-          {rows.map(m => (
-            <tr key={m.id} className="table-row">
-              <td className="whitespace-nowrap text-muted">{new Date(m.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</td>
-              <td className="font-medium">{m.item_name}</td>
-              <td><Chip tone={tone[m.kind]}>{m.kind_display}</Chip></td>
-              <td className={`text-right font-semibold ${Number(m.change) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{Number(m.change) > 0 ? '+' : ''}{qty(m.change)} {m.unit}</td>
-              <td className="text-right">{qty(m.balance_after)}</td>
-              <td className="text-muted">{m.order_code || m.note}{m.created_by_name ? ` - ${m.created_by_name}` : ''}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+  const [error, setError] = useState('')
+  const [page, setPage] = useState(1)
+  const [kind, setKind] = useState('')
+  const [next, setNext] = useState(false)
+  const [returning, setReturning] = useState(null)
+  const load = useCallback(() => {
+    setError(''); setRows(null)
+    api('inventory/movements/', { params: { page_size: 50, page, kind } }).then(d => {
+      setRows(results(d)); setNext(Boolean(d.next))
+    }).catch(e => setError(e.message))
+  }, [page, kind])
+  useEffect(load, [load])
+  const tone = { RESTOCK: 'green', SALE: 'blue', RETURN: 'gray', WASTE: 'red', ADJUSTMENT: 'amber', ISSUE: 'amber', KITCHEN_BACK: 'green' }
+  return <>
+    <div className="flex flex-wrap items-center gap-3 border-b border-line p-4">
+      <label className="text-sm font-semibold" htmlFor="movement-type">Movement type</label>
+      <select id="movement-type" className="input !w-auto" value={kind} onChange={e => { setKind(e.target.value); setPage(1) }}>
+        <option value="">All movements</option><option value="ISSUE">Kitchen issues</option><option value="KITCHEN_BACK">Kitchen returns</option><option value="RESTOCK">Restocks</option><option value="WASTE">Waste</option><option value="ADJUSTMENT">Stock counts</option><option value="SALE">Order deductions</option><option value="RETURN">Cancelled orders</option>
+      </select>
+      <button className="btn-ghost btn-sm ml-auto" onClick={load}>Refresh</button>
     </div>
-  )
+    {error ? <ErrorBox message={error} onRetry={load} /> : !rows ? <Loading /> : !rows.length ? <Empty icon="box" title="No stock movements found" /> : <div className="overflow-x-auto">
+      <table className="w-full">
+        <thead className="table-head border-b border-line bg-paper/60"><tr><th>Reference / time</th><th>Item</th><th>Type</th><th className="!text-right">Change</th><th className="!text-right">Store balance</th><th>Kitchen staff</th><th>Recorded by</th><th>Notes</th>{isAdmin && <th>Return</th>}</tr></thead>
+        <tbody className="divide-y divide-line">{rows.map(m => <tr key={m.id} className="table-row">
+          <td className="whitespace-nowrap"><b>{m.reference}</b><p className="text-xs text-muted">{new Date(m.created_at).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short' })} WAT</p></td>
+          <td className="font-medium">{m.item_name}</td><td><Chip tone={tone[m.kind]}>{m.kind_display}</Chip></td>
+          <td className={`text-right font-semibold ${Number(m.change) < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{Number(m.change) > 0 ? '+' : ''}{qty(m.change)} {m.unit}</td>
+          <td className="text-right">{qty(m.balance_after)} {m.unit}</td><td>{m.recipient || '—'}</td><td>{m.created_by_name || 'System / customer'}</td>
+          <td className="min-w-[160px] text-muted">{m.note}{(m.source_reference || m.order_code) && <p className="text-xs">{m.source_reference || m.order_code}</p>}</td>
+          {isAdmin && <td>{m.kind === 'ISSUE' && Number(m.returnable_quantity) > 0 && <button className="btn-ghost btn-sm whitespace-nowrap" onClick={() => setReturning(m)}>Record return</button>}</td>}
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    <div className="flex items-center justify-between border-t border-line p-4"><button className="btn-ghost btn-sm" disabled={page === 1 || !rows} onClick={() => setPage(p => p - 1)}>Previous</button><span className="text-sm">Page {page}</span><button className="btn-ghost btn-sm" disabled={!next || !rows} onClick={() => setPage(p => p + 1)}>Next</button></div>
+    {returning && <KitchenModal item={{ id: returning.item, name: returning.item_name, unit: returning.unit }} source={returning} onClose={() => setReturning(null)} onSaved={() => { setReturning(null); load() }} />}
+  </>
 }
 
 export default function Inventory() {
@@ -131,6 +179,7 @@ export default function Inventory() {
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState(null)
   const [adjusting, setAdjusting] = useState(null)
+  const [issuing, setIssuing] = useState(null)
 
   const load = useCallback(() => {
     setError('')
@@ -147,7 +196,7 @@ export default function Inventory() {
 
   return (
     <div>
-      <PageHeader title="Inventory" subtitle="Ingredients and supplies. Stock linked to dishes is deducted automatically on every order and returned if an order is cancelled."
+      <PageHeader title="Inventory" subtitle="Record store receipts, kitchen collections and returns. Every movement keeps a dated stock history."
         actions={isAdmin && <button className="btn-primary" onClick={() => setEditing({})}><Icon name="plus" className="size-4" />Add stock item</button>} />
       <div className="mb-5 flex flex-wrap items-center gap-2">
         {[['stock', 'Stock levels'], ['history', 'Movement history']].map(([k, l]) => (
@@ -155,7 +204,7 @@ export default function Inventory() {
             className={`rounded-full px-4 py-1.5 text-sm font-semibold ${tab === k ? 'bg-ink text-paper' : 'bg-white ring-1 ring-line'}`}>{l}</button>
         ))}
       </div>
-      {tab === 'history' ? <div className="card overflow-hidden"><Movements /></div> : (
+      {tab === 'history' ? <div className="card overflow-hidden"><Movements isAdmin={isAdmin} /></div> : (
         <>
           <div className="card mb-5 flex flex-wrap items-center gap-3 p-3">
             <label className="relative min-w-[200px] flex-1">
@@ -177,7 +226,7 @@ export default function Inventory() {
                 <tbody className="divide-y divide-line">
                   {items.map(i => (
                     <tr key={i.id} className="table-row">
-                      <td className="min-w-[200px]"><p className="font-medium">{i.name}</p><p className="text-xs text-muted">{i.supplier || i.unit_display}{i.used_in_count ? ` - used in ${i.used_in_count} dish${i.used_in_count > 1 ? 'es' : ''}` : ''}</p></td>
+                      <td className="min-w-[200px]"><p className="font-medium">{i.name}</p><p className="text-xs text-muted">{i.kitchen_managed ? 'Kitchen issues' : 'Order deductions'} · {i.supplier || i.unit_display}{i.used_in_count ? ` - used in ${i.used_in_count} dish${i.used_in_count > 1 ? 'es' : ''}` : ''}</p></td>
                       <td className="whitespace-nowrap text-right font-semibold">{qty(i.quantity)} {i.unit}</td>
                       <td className="text-right text-muted">{qty(i.reorder_level)}</td>
                       <td className="text-right">{naira(i.cost_per_unit)}</td>
@@ -185,6 +234,7 @@ export default function Inventory() {
                       <td>{Number(i.quantity) <= 0 ? <Chip tone="red">Out</Chip> : i.is_low ? <Chip tone="amber">Low</Chip> : <Chip tone="green">OK</Chip>}</td>
                       {isAdmin && (
                         <td className="whitespace-nowrap text-right">
+                          <button className="btn-primary btn-sm mr-2" disabled={!i.is_active || Number(i.quantity) <= 0} onClick={() => setIssuing(i)}>Issue to kitchen</button>
                           <button className="btn-ghost btn-sm" onClick={() => setAdjusting(i)}>Update stock</button>
                           <button className="ml-1 rounded-lg p-1.5 text-muted hover:bg-paper" onClick={() => setEditing(i)} aria-label={`Edit ${i.name}`}><Icon name="edit" className="size-4" /></button>
                           <button className="rounded-lg p-1.5 text-muted hover:bg-paper hover:text-red-600" onClick={() => remove(i)} aria-label={`Delete ${i.name}`}><Icon name="trash" className="size-4" /></button>
@@ -198,6 +248,7 @@ export default function Inventory() {
           )}
         </>
       )}
+      {issuing && <KitchenModal item={issuing} onClose={() => setIssuing(null)} onSaved={() => { setIssuing(null); load() }} />}
       {editing && <ItemModal item={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />}
       {adjusting && <AdjustModal item={adjusting} onClose={() => setAdjusting(null)} onSaved={() => { setAdjusting(null); load() }} />}
     </div>

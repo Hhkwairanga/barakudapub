@@ -1,4 +1,6 @@
 import os
+import warnings
+from PIL import Image, UnidentifiedImageError
 from decimal import Decimal
 
 from django.conf import settings
@@ -117,6 +119,17 @@ class MenuItemAdminSerializer(PublicMenuItemSerializer):
             raise serializers.ValidationError("Upload a JPG, PNG or WEBP image.")
         if value.size > settings.PUB_MAX_THUMBNAIL_BYTES:
             raise serializers.ValidationError("Image is too large (max 5 MB).")
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                image = Image.open(value)
+                if image.format not in {"JPEG", "PNG", "WEBP"} or image.width * image.height > 20_000_000:
+                    raise ValueError("Unsupported image")
+                image.verify()
+        except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+            raise serializers.ValidationError("Upload a valid JPG, PNG or WEBP image up to 20 megapixels.")
+        finally:
+            value.seek(0)
         return value
 
     def validate(self, attrs):
@@ -283,11 +296,16 @@ class InventoryItemSerializer(serializers.ModelSerializer):
         model = InventoryItem
         fields = [
             "id", "name", "unit", "unit_display", "quantity", "reorder_level", "cost_per_unit", "supplier", "is_active",
-            "is_low", "stock_value", "used_in_count", "updated_at",
+            "is_low", "stock_value", "used_in_count", "updated_at", "kitchen_managed",
         ]
         read_only_fields = ["quantity"]  # changed only through stock movements
 
     def validate(self, attrs):
+        if self.instance and self.instance.movements.exists():
+            if "unit" in attrs and attrs["unit"] != self.instance.unit:
+                raise serializers.ValidationError({"unit": "Cannot change units after stock has been recorded."})
+            if self.instance.kitchen_managed and attrs.get("kitchen_managed") is False:
+                raise serializers.ValidationError({"kitchen_managed": "Kitchen-managed stock cannot switch back to order deductions."})
         for f in ("reorder_level", "cost_per_unit"):
             if attrs.get(f) is not None and attrs[f] < 0:
                 raise serializers.ValidationError({f: "Cannot be negative."})
@@ -313,8 +331,11 @@ class StockAdjustSerializer(serializers.Serializer):
 
 
 class StockMovementSerializer(serializers.ModelSerializer):
-    item_name = serializers.CharField(source="item.name", read_only=True)
-    unit = serializers.CharField(source="item.unit", read_only=True)
+    item_name = serializers.SerializerMethodField()
+    unit = serializers.SerializerMethodField()
+    reference = serializers.SerializerMethodField()
+    source_reference = serializers.SerializerMethodField()
+    returnable_quantity = serializers.SerializerMethodField()
     kind_display = serializers.CharField(source="get_kind_display", read_only=True)
     order_code = serializers.CharField(source="order.code", read_only=True, default=None)
     created_by_name = serializers.SerializerMethodField()
@@ -322,9 +343,28 @@ class StockMovementSerializer(serializers.ModelSerializer):
     class Meta:
         model = StockMovement
         fields = ["id", "item", "item_name", "unit", "kind", "kind_display", "change", "balance_after", "unit_cost", "note",
-                  "order_code", "created_by_name", "created_at"]
+                  "order_code", "created_by_name", "created_at", "recipient", "reference", "source_issue", "source_reference", "returnable_quantity"]
+
+    def get_reference(self, obj):
+        return f"ST-{obj.pk:06d}"
+
+    def get_source_reference(self, obj):
+        return f"ST-{obj.source_issue_id:06d}" if obj.source_issue_id else None
+
+    def get_returnable_quantity(self, obj):
+        if obj.kind != StockMovement.Kind.ISSUE:
+            return None
+        return str(-obj.change - sum((r.change for r in obj.kitchen_returns.all()), Decimal(0)))
+
+    def get_item_name(self, obj):
+        return obj.item_name_snapshot or obj.item.name
+
+    def get_unit(self, obj):
+        return obj.unit_snapshot or obj.item.unit
 
     def get_created_by_name(self, obj):
+        if obj.issuer_name:
+            return obj.issuer_name
         u = obj.created_by
         return (u.get_full_name() or u.get_username()) if u else None
 
@@ -375,6 +415,8 @@ class StaffSerializer(serializers.ModelSerializer):
         for k, v in validated.items():
             setattr(user, k, v)
         if password:
+            from rest_framework.authtoken.models import Token
+            Token.objects.filter(user=user).delete()
             user.set_password(password)
         user.save()
         profile, _ = StaffProfile.objects.get_or_create(user=user)
@@ -384,3 +426,10 @@ class StaffSerializer(serializers.ModelSerializer):
             profile.phone = phone
         profile.save()
         return user
+
+
+class KitchenMovementSerializer(serializers.Serializer):
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal("0.001"))
+    recipient = serializers.CharField(max_length=120)
+    note = serializers.CharField(max_length=200)
+    source_issue = serializers.IntegerField(required=False, min_value=1)
