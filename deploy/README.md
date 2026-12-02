@@ -8,7 +8,7 @@ Docker is not needed. No live site, database or service is installed by committi
 ## Release gate
 
 Register the domain, point its A record to 72.61.201.14, and remove any conflicting
-AAAA record unless IPv6 is explicitly configured. `www` is optional and must be added
+AAAA record unless IPv6 is explicitly configured. `www` redirects to the apex when configured. It is optional and must be added
 separately to DNS, the Hestia alias, certificate and `DJANGO_ALLOWED_HOSTS`.
 Do not expose the app before HTTPS and the staff admin account are ready.
 
@@ -135,3 +135,19 @@ Staff API tokens expire after 12 hours; login rotates a token and password chang
 it. Stock history is protected through the app/admin, not against privileged DB operators.
 Store secrets separately from backups of release source. Keep security dependency updates
 and the Production checks workflow part of every release.
+
+## SEO and sharing
+
+The build includes canonical/Open Graph/Twitter metadata, restaurant JSON-LD, a
+1200×630 sharing image, `robots.txt` and `sitemap.xml`. Only the public homepage is
+listed in the sitemap. Staff and tracking routes serve `private.html` with `noindex`
+in the initial HTML; API/admin responses also carry `X-Robots-Tag`. Unknown routes
+return a real 404. The sharing-card source is `frontend/scripts/social-card.html`;
+render its top-left 1200×630 region to regenerate `frontend/public/social-preview.png`.
+The build verifies the generated metadata and image dimensions automatically.
+
+After launch, verify site ownership in Google Search Console and submit
+`https://barakuda.ng/sitemap.xml`. Use the Meta Sharing Debugger to refresh cached
+link previews if needed. Search indexing and individual sharing-app previews are
+controlled by those services, not guaranteed by tags. No fabricated opening hours,
+ratings, coordinates or Search Console verification tokens are included.

@@ -1,6 +1,7 @@
 server {
     listen %ip%:%proxy_ssl_port% ssl;
     server_name %domain_idn% %alias_idn%;
+    if ($host = www.barakuda.ng) { return 301 https://barakuda.ng$request_uri; }
     ssl_certificate %ssl_pem%;
     ssl_certificate_key %ssl_key%;
     ssl_protocols TLSv1.2 TLSv1.3;
@@ -32,6 +33,11 @@ server {
     }
     location /assets/ { try_files $uri =404; expires 7d; }
     location = /index.html { expires -1; }
-    location / { try_files $uri $uri/ /index.html; }
+    location ~ ^/(staff|track|order)(/|$) { try_files /private.html =404; }
+    location = /private.html { internal; expires -1; }
+    location = /menu { return 301 /#menu; }
+    error_page 404 /404.html;
+    location = /404.html { internal; }
+    location / { try_files $uri $uri/ =404; }
     include %home%/%user%/conf/web/%domain%/nginx.ssl.conf_*;
 }

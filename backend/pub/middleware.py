@@ -9,4 +9,6 @@ class PrivateAPIResponses:
         response = self.get_response(request)
         if request.path.startswith('/api/'):
             patch_cache_control(response, private=True, no_store=True)
+        if request.path.startswith(('/api/', '/admin/')):
+            response['X-Robots-Tag'] = 'noindex, nofollow'
         return response

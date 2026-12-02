@@ -44,6 +44,7 @@ class ProductionSecurityTests(BaseTest):
         self.assertEqual(r.status_code, 201)
         self.assertEqual(len(r.data['code']), 19)
         self.assertIn('no-store', r['Cache-Control'])
+        self.assertEqual(r['X-Robots-Tag'], 'noindex, nofollow')
 
     def test_stale_order_instance_cannot_overwrite_cancelled_status(self):
         self.place([{'menu_item': self.jollof.pk, 'quantity': 1}])
