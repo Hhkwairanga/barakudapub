@@ -1,3 +1,5 @@
+import { socialLinks } from '../src/lib/socials.js'
+
 export const site = {
   url: 'https://barakuda.ng/',
   title: 'Barakuda Pub Abuja | Menu, Food & Reservations',
@@ -11,7 +13,7 @@ export const restaurant = {
   image: site.image, logo: site.url + 'logo.png', telephone: '+2348034424069',
   address: { '@type': 'PostalAddress', streetAddress: 'National Stadium, behind Lawn Tennis Court', addressLocality: 'Abuja', addressRegion: 'Federal Capital Territory', addressCountry: 'NG' },
   servesCuisine: ['Nigerian'], hasMenu: site.url + '#menu',
-  sameAs: ['https://www.instagram.com/barakudapub1/'],
+  sameAs: socialLinks.map(social => social.href),
 }
 export function privateDocument(html) {
   return html.replace(/<title>.*?<\/title>/s, '<title>Staff & Order Tracking | Barakuda Pub</title>')

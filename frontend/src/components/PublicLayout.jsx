@@ -1,6 +1,7 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from './ui'
+import { socialLinks } from '../lib/socials'
 
 export function PublicHeader({ right }) {
   return (
@@ -37,6 +38,20 @@ export function PublicFooter() {
           <p>&copy; {new Date().getFullYear()} Barakuda Pub. All rights reserved.</p>
           <p className="mt-2">Designed &amp; developed by <a href="https://sahaabs.com" target="_blank" rel="noreferrer" className="underline hover:text-white">Sahab Technology Integrated Limited</a></p>
           <Link to="/staff" className="mt-4 inline-block text-xs text-paper/40 hover:text-paper/80">Staff sign in</Link>
+        </div>
+      </div>
+      <div className="mx-auto max-w-6xl px-4 pb-10 sm:px-6">
+        <div className="border-t border-paper/15 pt-7">
+          <p className="eyebrow !text-ember">Keep good company</p>
+          <p className="mt-2 text-sm text-paper/70">Follow Barakuda Pub for food, moments and more.</p>
+          <nav aria-label="Barakuda Pub social media" className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {socialLinks.map(social => <a key={social.name} href={social.href} target="_blank" rel="noopener noreferrer"
+              aria-label={`${social.name}: ${social.handle} (opens in a new tab)`}
+              className="group flex items-center justify-between gap-2 rounded-xl border border-paper/20 px-4 py-3 transition hover:border-ember hover:bg-paper/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ember">
+              <span><span className="block text-sm font-semibold text-paper">{social.name}</span><span className="mt-1 block text-xs text-paper/60">{social.handle}</span></span>
+              <span aria-hidden="true" className="text-xl text-ember transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5">↗</span>
+            </a>)}
+          </nav>
         </div>
       </div>
     </footer>

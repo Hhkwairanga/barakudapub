@@ -24,6 +24,7 @@ export default defineConfig({
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="${site.imageAlt}" />
+    <meta name="twitter:site" content="@barakudaPub" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${site.title}" />
     <meta name="twitter:description" content="${site.description}" />
