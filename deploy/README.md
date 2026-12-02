@@ -43,7 +43,8 @@ No automatic production deployment is configured.
    Copy the reviewed source commit plus `frontend/dist/` into a new immutable directory
    `/opt/barakuda/releases/<commit>/`. Do not upload `.local-test`, `.env`, SQLite files,
    `node_modules`, `tmp`, screenshots or customer data. Keep release code owned by root
-   and readable by the service and Nginx. Point `/opt/barakuda/current` to the release.
+   and readable by the service and Nginx. The frontend build normalizes public
+   directory/file permissions to 755/644 before packaging. Point `/opt/barakuda/current` to the release.
 5. Install the exact requirements:
 
    ```sh
@@ -87,6 +88,7 @@ No automatic production deployment is configured.
    sudo /usr/local/hestia/bin/v-change-web-domain-proxy-tpl sahab barakuda.ng barakuda yes
    sudo /usr/local/hestia/bin/v-add-letsencrypt-domain sahab barakuda.ng
    sudo nginx -t
+   sudo systemctl reload nginx
    ```
 
    Hestia manages certificate renewal. The HTTP template redirects to HTTPS and retains
