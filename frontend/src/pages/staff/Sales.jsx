@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { api, download, results } from '../../lib/api'
 import { naira } from '../../lib/pricing'
+import RecordSale from '../../components/RecordSale'
+import OrderReceipt from '../../components/OrderReceipt'
 import { Empty, ErrorBox, Icon, Loading, PageHeader, StatCard, StatusChip, toast } from '../../components/ui'
 
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -28,29 +30,38 @@ function DailyChart({ days }) {
 
 export default function Sales() {
   const [range, setRange] = useState({ date_from: daysAgo(6), date_to: iso(new Date()) })
-  const [filters, setFilters] = useState({ payment_status: '', payment_method: '', search: '' })
+  const [filters, setFilters] = useState({ payment_status: '', payment_method: '', source: '', search: '' })
   const [summary, setSummary] = useState(null)
   const [sales, setSales] = useState(null)
   const [count, setCount] = useState(0)
   const [error, setError] = useState('')
+  const [recording, setRecording] = useState(false)
+  const [receipt, setReceipt] = useState(null)
+  const [receiptLoading, setReceiptLoading] = useState(null)
+  const [page, setPage] = useState(1)
 
   const load = useCallback(() => {
     setError('')
     Promise.all([
       api('sales/summary/', { params: range }),
-      api('sales/', { params: { ...range, ...filters, page_size: 50 } }),
+      api('sales/', { params: { ...range, ...filters, page_size: 50, page } }),
     ]).then(([s, l]) => { setSummary(s); setSales(results(l)); setCount(l.count ?? results(l).length) }).catch(e => setError(e.message))
-  }, [range, filters])
+  }, [range, filters, page])
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t) }, [load])
 
+  useEffect(() => setPage(1), [range, filters])
+  const showReceipt = async sale => {
+    setReceiptLoading(sale.id)
+    try { const order = await api(`orders/${sale.order}/`); if (order.status !== "COMPLETED" || order.sale?.payment_status !== "PAID") throw new Error("Receipts are available for completed, paid sales."); setReceipt(order) } catch (e) { toast(e.message, 'error') } finally { setReceiptLoading(null) }
+  }
   const exportCsv = () => download('sales/export/', { ...range, ...filters }, 'sales.csv').catch(() => toast('Export failed', 'error'))
   const methodLabel = { CASH: 'Cash', POS: 'Card (POS)', TRANSFER: 'Transfer' }
   const topMax = Math.max(1, ...(summary?.top_items || []).map(t => t.quantity))
 
   return (
     <div>
-      <PageHeader title="Sales" subtitle="Every order is recorded as a sale automatically. Revenue counts once the cashier confirms payment."
-        actions={<button className="btn-ghost" onClick={exportCsv}><Icon name="download" className="size-4" />Export CSV</button>} />
+      <PageHeader title="Sales" subtitle="Record counter sales, drinks and custom items alongside paid menu orders."
+        actions={<><button className="btn-primary" onClick={() => setRecording(true)}><Icon name="plus" className="size-4" />Record sale</button><button className="btn-ghost" onClick={exportCsv}><Icon name="download" className="size-4" />Export CSV</button></>} />
       <div className="card mb-5 flex flex-wrap items-end gap-3 p-3">
         <div className="flex gap-1.5">
           {PRESETS.map(([l, n]) => {
@@ -65,11 +76,12 @@ export default function Sales() {
       {error ? <ErrorBox message={error} onRetry={load} /> : !summary ? <Loading /> : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="Revenue" value={naira(summary.revenue)} icon="cash" tone="leaf" hint={`${summary.orders_paid} paid orders`} />
-            <StatCard label="Average order" value={naira(summary.average_ticket)} icon="receipt" />
+            <StatCard label="Revenue" value={naira(summary.revenue)} icon="cash" tone="leaf" hint={`${summary.orders_paid} paid sales`} />
+            <StatCard label="Average sale" value={naira(summary.average_ticket)} icon="receipt" />
             <StatCard label="Awaiting payment" value={naira(summary.pending_total)} icon="clock" tone="amber" hint={`${summary.pending_count} order(s)`} />
             <StatCard label="Discounts given" value={naira(summary.discounts_given)} icon="tag" tone="ember" hint={`VAT collected ${naira(summary.vat_collected)}`} />
           </div>
+          <div className="mt-4 rounded-2xl border border-line bg-white p-5 sm:flex sm:items-center sm:justify-between sm:gap-6"><div><p className="eyebrow">Estimated gross profit</p><p className="mt-2 font-serif text-3xl font-semibold">{naira(summary.estimated_profit)}</p></div><p className="mt-3 max-w-lg text-sm text-muted">From {summary.profit_sales_count} paid sale(s) with complete recorded costs. {summary.uncosted_paid_count} paid sale(s) excluded because costs are unknown. Uses purchase costs saved at the time of sale; excludes VAT and overheads.</p></div>
           <div className="mt-6 grid gap-6 lg:grid-cols-3">
             <div className="card p-6 lg:col-span-2">
               <h2 className="mb-6 font-serif text-xl font-semibold">Revenue by day</h2>
@@ -106,6 +118,7 @@ export default function Sales() {
             <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
               <h2 className="mr-auto px-2 font-serif text-xl font-semibold">Sales register <span className="text-sm font-normal text-muted">({count})</span></h2>
               <input type="search" aria-label="Search sales" className="input w-48 py-1.5" placeholder="Order or customer" value={filters.search} onChange={e => setFilters(f => ({ ...f, search: e.target.value }))} />
+              <select aria-label="Sale source" className="input w-auto py-1.5" value={filters.source} onChange={e => setFilters(f => ({ ...f, source: e.target.value }))}><option value="">All sources</option><option value="DIRECT">Direct sales</option><option value="MENU">Menu orders</option></select>
               <select aria-label="Payment status" className="input w-auto py-1.5" value={filters.payment_status} onChange={e => setFilters(f => ({ ...f, payment_status: e.target.value }))}>
                 <option value="">All statuses</option><option value="PAID">Paid</option><option value="PENDING">Awaiting payment</option><option value="VOID">Void</option>
               </select>
@@ -116,11 +129,11 @@ export default function Sales() {
             {!sales?.length ? <Empty icon="chart" title="No sales in this period" /> : (
               <div className="overflow-x-auto">
                 <table className="w-full">
-                  <thead className="table-head border-b border-line bg-paper/60"><tr><th>Order</th><th>Time</th><th>Customer</th><th className="!text-right">Items</th><th className="!text-right">Total</th><th>Status</th><th>Method</th><th>Confirmed by</th></tr></thead>
+                  <thead className="table-head border-b border-line bg-paper/60"><tr><th>Sale / order</th><th>Time</th><th>Customer</th><th className="!text-right">Items</th><th className="!text-right">Total</th><th>Status</th><th>Method</th><th>Confirmed by</th><th className="!text-right">Est. profit</th><th>Receipt</th></tr></thead>
                   <tbody className="divide-y divide-line">
                     {sales.map(s => (
                       <tr key={s.id} className="table-row">
-                        <td className="font-mono font-semibold">{s.order_code}</td>
+                        <td className="font-mono font-semibold">{s.order_code}<span className="block font-sans text-xs font-normal text-muted">{s.source === 'DIRECT' ? 'Direct sale' : 'Menu order'}</span></td>
                         <td className="whitespace-nowrap text-muted">{new Date(s.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}</td>
                         <td>{s.customer_name}<span className="block text-xs text-muted">{s.order_type === 'DINE_IN' ? `Table ${s.table_number}` : 'Takeaway'}</span></td>
                         <td className="text-right">{s.item_count}</td>
@@ -128,15 +141,20 @@ export default function Sales() {
                         <td><StatusChip status={s.payment_status} label={s.payment_status_display} /></td>
                         <td>{s.payment_method_display || '-'}</td>
                         <td className="text-muted">{s.confirmed_by_name || '-'}</td>
+                        <td className="whitespace-nowrap text-right">{s.estimated_profit == null ? 'Unknown cost' : naira(s.estimated_profit)}</td>
+                        <td>{s.payment_status === 'PAID' && s.order_status === 'COMPLETED' && <button className="btn-ghost btn-sm" disabled={receiptLoading === s.id} onClick={() => showReceipt(s)}>Receipt</button>}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
+            <div className="flex items-center justify-between border-t border-line p-3"><button className="btn-ghost btn-sm" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>Previous</button><span className="text-sm">Page {page}</span><button className="btn-ghost btn-sm" disabled={page * 50 >= count} onClick={() => setPage(p => p + 1)}>Next</button></div>
           </div>
         </>
       )}
+      {recording && <RecordSale onClose={() => setRecording(false)} onSaved={order => { setRecording(false); setReceipt(order); load(); toast('Sale recorded') }} />}
+      {receipt && <OrderReceipt order={receipt} onClose={() => setReceipt(null)} />}
     </div>
   )
 }

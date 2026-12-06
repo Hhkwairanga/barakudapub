@@ -4,7 +4,7 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import authenticate, get_user_model
-from django.db import transaction, connection
+from django.db import transaction, connection, IntegrityError
 from django.core.cache import cache
 from django.db.models import Count, F, Prefetch, Q, Sum
 from django.http import HttpResponse
@@ -23,7 +23,7 @@ from .permissions import IsAdmin, IsCashierOrAdmin, IsStaff, StaffReadAdminWrite
 from .serializers import (
     CategorySerializer, ConfirmPaymentSerializer, InventoryItemSerializer, MenuItemAdminSerializer, OrderSerializer,
     PlaceOrderSerializer, PublicCategorySerializer, PublicOrderSerializer, SaleSerializer, StaffSerializer,
-    StockAdjustSerializer, StockMovementSerializer, KitchenMovementSerializer,
+    StockAdjustSerializer, StockMovementSerializer, KitchenMovementSerializer, DirectSaleSerializer,
 )
 
 User = get_user_model()
@@ -281,12 +281,27 @@ class SaleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
             qs = qs.filter(payment_status=p["payment_status"].upper())
         if p.get("payment_method"):
             qs = qs.filter(payment_method=p["payment_method"].upper())
+        if p.get("source"):
+            qs = qs.filter(order__source=p["source"].upper())
         start, end, *_ = date_range(self.request)
         if start:
             qs = qs.filter(created_at__gte=start)
         if end:
             qs = qs.filter(created_at__lt=end)
         return qs
+
+    @decorators.action(detail=False, methods=["post"], url_path="record")
+    def record(self, request):
+        ser = DirectSaleSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        try:
+            order, created = services.record_direct_sale(user=request.user, data=ser.validated_data)
+        except services.OrderError as exc:
+            return order_error_response(exc)
+        except IntegrityError:
+            return Response({"detail": "This sale reference has already been used. Refresh the sales register."}, status=409)
+        order = Order.objects.select_related("sale").prefetch_related("items").get(pk=order.pk)
+        return Response(OrderSerializer(order).data, status=201 if created else 200)
 
     @decorators.action(detail=False, methods=["get"])
     def summary(self, request):
@@ -295,6 +310,7 @@ class SaleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
         paid = base.filter(payment_status=Sale.PaymentStatus.PAID)
         agg = paid.aggregate(revenue=Sum("total"), vat=Sum("vat_amount"), discounts=Sum("discount_total"), n=Count("id"))
         revenue = agg["revenue"] or Decimal(0)
+        profit = paid.filter(estimated_profit__isnull=False).aggregate(total=Sum("estimated_profit"), cost=Sum("cost_total"), n=Count("id"))
         pending = base.filter(payment_status=Sale.PaymentStatus.PENDING).aggregate(t=Sum("total"), n=Count("id"))
         by_method = {
             r["payment_method"]: {"total": str(r["t"]), "count": r["n"]}
@@ -316,6 +332,8 @@ class SaleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
         )
         return Response({
             "date_from": d_from, "date_to": d_to,
+            "estimated_profit": str(money(profit["total"])), "recorded_cost": str(money(profit["cost"])),
+            "profit_sales_count": profit["n"], "uncosted_paid_count": agg["n"] - profit["n"],
             "revenue": str(money(revenue)), "orders_paid": agg["n"],
             "average_ticket": str(money(revenue / agg["n"])) if agg["n"] else "0.00",
             "vat_collected": str(money(agg["vat"])), "discounts_given": str(money(agg["discounts"])),
@@ -332,7 +350,7 @@ class SaleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
         resp["Content-Disposition"] = f'attachment; filename="barakuda-sales-{timezone.localdate()}.csv"'
         w = csv.writer(resp)
         w.writerow(["Order", "Date", "Customer", "Type", "Table", "Items", "Gross", "Discount", "Subtotal", "VAT",
-                    "Total", "Status", "Method", "Reference", "Confirmed by", "Paid at"])
+                    "Total", "Status", "Method", "Reference", "Confirmed by", "Paid at", "Source", "Recorded cost", "Estimated gross profit"])
         for s in qs:
             w.writerow([csv_safe(value) for value in [
                 s.order.code, timezone.localtime(s.created_at).strftime("%Y-%m-%d %H:%M"), s.order.customer_name,
@@ -342,6 +360,7 @@ class SaleViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Gen
                 s.get_payment_method_display() if s.payment_method else "", s.payment_reference,
                 (s.confirmed_by.get_username() if s.confirmed_by else ""),
                 timezone.localtime(s.paid_at).strftime("%Y-%m-%d %H:%M") if s.paid_at else "",
+                s.order.get_source_display(), s.cost_total, s.estimated_profit,
             ]])
         return resp
 
@@ -360,16 +379,17 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
             qs = qs.filter(quantity__lte=F("reorder_level"))
         return qs
 
+    @transaction.atomic
     def perform_create(self, serializer):
-        opening = self.request.data.get("opening_quantity")
+        opening = serializer.validated_data.pop("opening_quantity", Decimal(0))
         item = serializer.save()
-        try:
-            opening = Decimal(str(opening)) if opening not in (None, "") else Decimal(0)
-        except Exception:
-            opening = Decimal(0)
-        if opening > 0:
-            services.move_stock(item, opening, StockMovement.Kind.RESTOCK, user=self.request.user, note="Opening stock",
-                                unit_cost=item.cost_per_unit)
+        if opening:
+            services.move_stock(item, opening, StockMovement.Kind.RESTOCK, user=self.request.user,
+                note="Opening stock", unit_cost=item.cost_per_unit)
+
+    def perform_update(self, serializer):
+        serializer.validated_data.pop("opening_quantity", None)
+        serializer.save()
 
     def destroy(self, request, *args, **kwargs):
         item = self.get_object()
@@ -388,15 +408,20 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
         kind, qty = d["kind"], d["quantity"]
+        at_bar = d["location"] == "BAR"
+        balance = item.bar_quantity if at_bar else item.quantity
         if kind == StockMovement.Kind.RESTOCK:
             change = qty
         elif kind == StockMovement.Kind.WASTE:
-            if qty > item.quantity:
-                return Response({"quantity": ["Cannot waste more than is in stock."]}, status=400)
+            if qty > balance:
+                return Response({"quantity": ["Cannot waste more than the selected balance."]}, status=400)
             change = -qty
         else:
-            change = qty - item.quantity
-        services.move_stock(item, change, kind, user=request.user, note=d.get("note", ""), unit_cost=d.get("unit_cost"))
+            change = qty - balance
+        if at_bar:
+            kind = StockMovement.Kind.BAR_WASTE if kind == StockMovement.Kind.WASTE else StockMovement.Kind.BAR_COUNT
+        services.move_stock(item, 0 if at_bar else change, kind, bar_change=change if at_bar else 0,
+            user=request.user, note=d.get("note", ""), unit_cost=d.get("unit_cost"))
         return Response(self.get_serializer(self.get_queryset().get(pk=item.pk)).data)
 
     @decorators.action(detail=True, methods=["post"], permission_classes=[IsAdmin], url_path="kitchen")
@@ -425,6 +450,34 @@ class InventoryItemViewSet(viewsets.ModelViewSet):
             item.save(update_fields=["kitchen_managed"])
             kind, change = StockMovement.Kind.ISSUE, -d["quantity"]
         movement = services.move_stock(item, change, kind, user=request.user, recipient=d["recipient"], note=d["note"], source_issue=source)
+        return Response(StockMovementSerializer(movement).data, status=201)
+
+    @decorators.action(detail=True, methods=["post"], permission_classes=[IsAdmin])
+    @transaction.atomic
+    def bar(self, request, pk=None):
+        item = InventoryItem.objects.select_for_update().get(pk=self.get_object().pk)
+        ser = KitchenMovementSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = ser.validated_data
+        source = None
+        if d.get("source_issue"):
+            source = StockMovement.objects.select_for_update().filter(pk=d["source_issue"], item=item, kind="BAR_ISSUE").first()
+            if not source:
+                return Response({"source_issue": ["Select a bar issue for this item."]}, status=400)
+            returned = source.kitchen_returns.aggregate(total=Sum("change"))["total"] or Decimal(0)
+            if d["quantity"] > min(item.bar_quantity, -source.change - returned):
+                return Response({"quantity": ["Return exceeds the remaining issue quantity or available bar stock."]}, status=400)
+            kind, change = StockMovement.Kind.BAR_BACK, d["quantity"]
+        else:
+            if not item.is_active:
+                return Response({"detail": "This item is inactive."}, status=400)
+            if d["quantity"] > item.quantity:
+                return Response({"quantity": ["Cannot issue more than the store balance."]}, status=400)
+            item.kitchen_managed = True
+            item.save(update_fields=["kitchen_managed"])
+            kind, change = StockMovement.Kind.BAR_ISSUE, -d["quantity"]
+        movement = services.move_stock(item, change, kind, bar_change=-change, user=request.user,
+            recipient=d["recipient"], note=d["note"], source_issue=source, unit_cost=item.cost_per_unit)
         return Response(StockMovementSerializer(movement).data, status=201)
 
     @decorators.action(detail=False, methods=["get"])

@@ -157,6 +157,9 @@ class InventoryItem(models.Model):
     quantity = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     reorder_level = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     cost_per_unit = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    selling_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    item_type = models.CharField(max_length=12, choices=[("INGREDIENT", "Ingredient"), ("DRINK", "Drink"), ("OTHER", "Other")], default="INGREDIENT")
+    bar_quantity = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     kitchen_managed = models.BooleanField(default=False)
     supplier = models.CharField(max_length=120, blank=True)
     is_active = models.BooleanField(default=True)
@@ -164,6 +167,7 @@ class InventoryItem(models.Model):
 
     class Meta:
         ordering = ["name"]
+        constraints = [models.CheckConstraint(condition=models.Q(quantity__gte=0, bar_quantity__gte=0), name="nonnegative_inventory_balances")]
 
     def __str__(self):
         return f"{self.name} ({self.unit})"
@@ -174,7 +178,15 @@ class InventoryItem(models.Model):
 
     @property
     def stock_value(self):
-        return money(self.quantity * self.cost_per_unit)
+        return money((self.quantity + self.bar_quantity) * self.cost_per_unit)
+
+    @property
+    def unit_profit(self):
+        return money(self.selling_price - self.cost_per_unit) if self.selling_price is not None else None
+
+    @property
+    def profit_margin(self):
+        return money(self.unit_profit / self.selling_price * 100) if self.selling_price else None
 
 
 class RecipeComponent(models.Model):
@@ -196,6 +208,11 @@ class StockMovement(models.Model):
         RESTOCK = "RESTOCK", "Restock"
         ISSUE = "ISSUE", "Issued to kitchen"
         KITCHEN_BACK = "KITCHEN_BACK", "Returned from kitchen"
+        BAR_ISSUE = "BAR_ISSUE", "Issued to bar"
+        BAR_BACK = "BAR_BACK", "Returned from bar"
+        BAR_SALE = "BAR_SALE", "Sold at bar"
+        BAR_WASTE = "BAR_WASTE", "Bar waste / spoilage"
+        BAR_COUNT = "BAR_COUNT", "Bar stock count"
         SALE = "SALE", "Used by sale"
         RETURN = "RETURN", "Returned (cancelled order)"
         WASTE = "WASTE", "Waste / spoilage"
@@ -209,6 +226,8 @@ class StockMovement(models.Model):
     source_issue = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="kitchen_returns")
     kind = models.CharField(max_length=12, choices=Kind.choices)
     change = models.DecimalField(max_digits=12, decimal_places=3, help_text="Signed change in quantity")
+    bar_change = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    bar_balance_after = models.DecimalField(max_digits=12, decimal_places=3, null=True, blank=True)
     balance_after = models.DecimalField(max_digits=12, decimal_places=3)
     unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     note = models.CharField(max_length=200, blank=True)
@@ -237,6 +256,9 @@ class Order(models.Model):
         DINE_IN = "DINE_IN", "Dine in"
         TAKEAWAY = "TAKEAWAY", "Takeaway"
 
+    source = models.CharField(max_length=10, choices=[("MENU", "Menu order"), ("DIRECT", "Direct sale")], default="MENU")
+    sale_request_id = models.UUIDField(unique=True, null=True, blank=True, editable=False)
+    sale_request_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
     code = models.CharField(max_length=32, unique=True, default=new_order_code, editable=False)
     customer_name = models.CharField(max_length=100)
     customer_phone = models.CharField(max_length=30, blank=True)
@@ -260,6 +282,9 @@ class Order(models.Model):
 class OrderItem(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     menu_item = models.ForeignKey(MenuItem, on_delete=models.SET_NULL, null=True, related_name="order_items")
+    inventory_item = models.ForeignKey(InventoryItem, on_delete=models.PROTECT, null=True, blank=True, related_name="sale_lines")
+    stock_location = models.CharField(max_length=5, blank=True)
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     name = models.CharField(max_length=120)
     category_name = models.CharField(max_length=80, blank=True)
     unit_price = models.DecimalField(max_digits=12, decimal_places=2, help_text="Price charged per unit after discount")
@@ -286,6 +311,8 @@ class Sale(models.Model):
         TRANSFER = "TRANSFER", "Bank transfer"
 
     order = models.OneToOneField(Order, on_delete=models.CASCADE, related_name="sale")
+    cost_total = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    estimated_profit = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     gross_amount = models.DecimalField(max_digits=12, decimal_places=2, help_text="Before discounts")
     discount_total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     subtotal = models.DecimalField(max_digits=12, decimal_places=2)

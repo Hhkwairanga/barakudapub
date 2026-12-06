@@ -220,6 +220,8 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
 
 class SaleSerializer(serializers.ModelSerializer):
+    order_status = serializers.CharField(source="order.status", read_only=True)
+    source = serializers.CharField(source="order.source", read_only=True)
     order_code = serializers.CharField(source="order.code", read_only=True)
     customer_name = serializers.CharField(source="order.customer_name", read_only=True)
     order_type = serializers.CharField(source="order.order_type", read_only=True)
@@ -236,6 +238,7 @@ class SaleSerializer(serializers.ModelSerializer):
             "discount_total", "subtotal", "vat_rate", "vat_amount", "total", "payment_status", "payment_status_display",
             "payment_method", "payment_method_display", "amount_tendered", "change_due", "payment_reference",
             "confirmed_by_name", "paid_at", "void_reason", "created_at",
+            "source", "order_status", "cost_total", "estimated_profit",
         ]
 
     def get_item_count(self, obj):
@@ -256,7 +259,7 @@ class OrderSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             "id", "code", "customer_name", "customer_phone", "order_type", "order_type_display", "table_number", "note",
-            "status", "status_display", "items", "sale", "created_at", "updated_at",
+            "status", "status_display", "items", "sale", "created_at", "updated_at", "source",
         ]
 
 
@@ -291,14 +294,18 @@ class InventoryItemSerializer(serializers.ModelSerializer):
     stock_value = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     unit_display = serializers.CharField(source="get_unit_display", read_only=True)
     used_in_count = serializers.IntegerField(read_only=True, required=False)
+    unit_profit = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True, allow_null=True)
+    profit_margin = serializers.DecimalField(max_digits=20, decimal_places=2, read_only=True, allow_null=True)
+    opening_quantity = serializers.DecimalField(max_digits=12, decimal_places=3, min_value=Decimal(0), required=False, write_only=True)
 
     class Meta:
         model = InventoryItem
         fields = [
             "id", "name", "unit", "unit_display", "quantity", "reorder_level", "cost_per_unit", "supplier", "is_active",
             "is_low", "stock_value", "used_in_count", "updated_at", "kitchen_managed",
+            "bar_quantity", "selling_price", "item_type", "unit_profit", "profit_margin", "opening_quantity",
         ]
-        read_only_fields = ["quantity"]  # changed only through stock movements
+        read_only_fields = ["quantity", "bar_quantity"]  # changed only through stock movements
 
     def validate(self, attrs):
         if self.instance and self.instance.movements.exists():
@@ -306,23 +313,29 @@ class InventoryItemSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"unit": "Cannot change units after stock has been recorded."})
             if self.instance.kitchen_managed and attrs.get("kitchen_managed") is False:
                 raise serializers.ValidationError({"kitchen_managed": "Kitchen-managed stock cannot switch back to order deductions."})
-        for f in ("reorder_level", "cost_per_unit"):
+        for f in ("reorder_level", "cost_per_unit", "selling_price"):
             if attrs.get(f) is not None and attrs[f] < 0:
                 raise serializers.ValidationError({f: "Cannot be negative."})
         return attrs
 
 
 class StockAdjustSerializer(serializers.Serializer):
+    location = serializers.ChoiceField(choices=["STORE", "BAR"], default="STORE")
     kind = serializers.ChoiceField(choices=[
         (StockMovement.Kind.RESTOCK, "Restock"), (StockMovement.Kind.WASTE, "Waste"),
         (StockMovement.Kind.ADJUSTMENT, "Adjustment"),
     ])
     quantity = serializers.DecimalField(max_digits=12, decimal_places=3,
                                         help_text="Restock/waste: amount. Adjustment: the counted quantity on hand.")
-    unit_cost = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    unit_cost = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal(0), required=False, allow_null=True)
     note = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
     def validate(self, attrs):
+        if attrs["location"] == "BAR":
+            if attrs["kind"] == "RESTOCK":
+                raise serializers.ValidationError({"kind": "Receive goods into the store, then issue them to the bar."})
+            if not attrs.get("note", "").strip():
+                raise serializers.ValidationError({"note": "Enter a reason for the bar adjustment."})
         if attrs["quantity"] < 0:
             raise serializers.ValidationError({"quantity": "Enter a positive number."})
         if attrs["kind"] != StockMovement.Kind.ADJUSTMENT and attrs["quantity"] == 0:
@@ -343,7 +356,7 @@ class StockMovementSerializer(serializers.ModelSerializer):
     class Meta:
         model = StockMovement
         fields = ["id", "item", "item_name", "unit", "kind", "kind_display", "change", "balance_after", "unit_cost", "note",
-                  "order_code", "created_by_name", "created_at", "recipient", "reference", "source_issue", "source_reference", "returnable_quantity"]
+                  "order_code", "created_by_name", "created_at", "recipient", "reference", "source_issue", "source_reference", "returnable_quantity", "bar_change", "bar_balance_after"]
 
     def get_reference(self, obj):
         return f"ST-{obj.pk:06d}"
@@ -352,9 +365,12 @@ class StockMovementSerializer(serializers.ModelSerializer):
         return f"ST-{obj.source_issue_id:06d}" if obj.source_issue_id else None
 
     def get_returnable_quantity(self, obj):
-        if obj.kind != StockMovement.Kind.ISSUE:
+        if obj.kind not in (StockMovement.Kind.ISSUE, StockMovement.Kind.BAR_ISSUE):
             return None
-        return str(-obj.change - sum((r.change for r in obj.kitchen_returns.all()), Decimal(0)))
+        remaining = -obj.change - sum((r.change for r in obj.kitchen_returns.all()), Decimal(0))
+        if obj.kind == StockMovement.Kind.BAR_ISSUE:
+            remaining = min(remaining, obj.item.bar_quantity)
+        return str(max(Decimal(0), remaining))
 
     def get_item_name(self, obj):
         return obj.item_name_snapshot or obj.item.name
@@ -433,3 +449,27 @@ class KitchenMovementSerializer(serializers.Serializer):
     recipient = serializers.CharField(max_length=120)
     note = serializers.CharField(max_length=200)
     source_issue = serializers.IntegerField(required=False, min_value=1)
+
+
+class DirectSaleLineSerializer(serializers.Serializer):
+    expected_unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal(0), required=False)
+    inventory_item = serializers.IntegerField(min_value=1, required=False)
+    location = serializers.ChoiceField(choices=["STORE", "BAR"], default="BAR")
+    name = serializers.CharField(max_length=120, required=False)
+    quantity = serializers.IntegerField(min_value=1, max_value=10000)
+    unit_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"), required=False)
+    unit_cost = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal(0), required=False, allow_null=True)
+
+    def validate(self, attrs):
+        if not attrs.get("inventory_item") and (not attrs.get("name") or "unit_price" not in attrs):
+            raise serializers.ValidationError("Enter a name and selling price for a non-inventory item.")
+        if attrs.get("inventory_item") and any(k in attrs for k in ("unit_price", "unit_cost", "name")):
+            raise serializers.ValidationError("Inventory sales use the saved item name, purchase cost and selling price.")
+        return attrs
+
+
+class DirectSaleSerializer(ConfirmPaymentSerializer):
+    request_id = serializers.UUIDField()
+    customer_name = serializers.CharField(max_length=100, required=False, allow_blank=True, default="")
+    note = serializers.CharField(max_length=300, required=False, allow_blank=True, default="")
+    items = DirectSaleLineSerializer(many=True, allow_empty=False, max_length=40)

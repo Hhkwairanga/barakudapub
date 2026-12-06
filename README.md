@@ -110,3 +110,47 @@ Apply Django migrations before serving the updated app. For the isolated local t
 setup, stop the running development command and run `./scripts/dev.sh run` again;
 the runner checks migrations and restarts the backend with the latest code. The
 kitchen-issue migration has already been applied to this local test database.
+
+### Bar stock and counter sales
+
+1. In **Inventory**, add/edit a drink and select its stock unit (for example, bottle).
+   Enter the purchase price and selling price **per the same unit**. Selling prices
+   exclude VAT. If buying crates and selling bottles, enter the bottle quantity and
+   per-bottle cost; the app does not convert crates automatically. Verify older items'
+   purchase costs before relying on profit estimates, especially any recorded as zero.
+2. Receive deliveries into the **store** using **Update stock → Restock**. An optional
+   new purchase cost becomes the current recorded cost; this is not FIFO or weighted
+   average costing. Set/edit the selling price separately.
+3. Use **Issue to bar**, recording quantity, collector and purpose. This transfers
+   stock from store to bar without changing total holdings. Kitchen issues remain
+   available. Issuing to either destination switches off menu-order deductions from
+   that item's store balance. Manage menu availability manually for these items.
+4. Cashiers/admins use **Sales → Record sale** for sales outside the menu. Select an
+   inventory item and its location (bar or store), or enter a custom non-menu item.
+   Inventory sales deduct only the selected location; custom items do not affect
+   inventory. Quantities for direct sales are whole stock units. Do not record a
+   customer menu order again as a direct sale.
+5. Receive payment, then save. The server calculates 7.5% VAT, records payment,
+   completes the sale and deducts stock together. Insufficient stock/payment rejects
+   the entire sale. Retrying the same form submission does not create a duplicate.
+   Completed paid sales have an **80 mm receipt**, also accessible from the register.
+6. **Movement history** shows store/bar changes and balances, staff, timestamps,
+   recipients and references. Return unused bar goods against their original issue;
+   returns cannot exceed either the outstanding issue or current bar balance. Use
+   **Update stock → Bar** for waste or a physical count, with a reason. Stock changes
+   remain admin-only. Low-stock warnings refer to the store; stock value includes both
+   store and bar balances.
+
+The inventory table shows estimated profit per unit and margin. Sales reports show
+estimated gross profit using purchase costs saved at sale time, excluding VAT and
+operating expenses. Later price changes do not rewrite past sales. Menu orders and
+custom sales without complete costs are explicitly excluded from the profit figure;
+the report shows how many paid sales were excluded. This is a gross-profit estimate,
+not net accounting profit. Paid sales are final in this workflow; refunds are not
+implemented here.
+
+Migration `0004` preserves existing store quantities, starts bar balances at zero,
+and leaves selling prices unset until entered. Historical sales keep unknown costs.
+The local migration has been applied. Run `./scripts/dev.sh run` for the isolated
+local app; its startup checks that migrations are current. On a fresh local setup,
+`./scripts/dev.sh setup` installs dependencies and applies migrations.

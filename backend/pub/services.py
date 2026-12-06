@@ -1,5 +1,8 @@
 """Order placement, payment confirmation, cancellation and stock movements."""
+import hashlib
+import json
 from collections import defaultdict
+from django.contrib.auth import get_user_model
 from decimal import Decimal
 
 from django.db import transaction
@@ -15,15 +18,18 @@ class OrderError(Exception):
 
 
 @transaction.atomic
-def move_stock(item, change, kind, user=None, note="", order=None, unit_cost=None, recipient="", source_issue=None):
+def move_stock(item, change, kind, user=None, note="", order=None, unit_cost=None, recipient="", source_issue=None, bar_change=0):
     """Apply a signed change to an inventory item (row locked) and log it."""
     item = InventoryItem.objects.select_for_update().get(pk=item.pk)
     item.quantity = item.quantity + Decimal(change)
+    item.bar_quantity = item.bar_quantity + Decimal(bar_change)
+    if item.quantity < 0 or item.bar_quantity < 0:
+        raise OrderError("Not enough stock in the selected location.", "quantity")
     if kind == StockMovement.Kind.RESTOCK and unit_cost is not None:
         item.cost_per_unit = unit_cost
-    item.save(update_fields=["quantity", "cost_per_unit", "updated_at"])
+    item.save(update_fields=["quantity", "bar_quantity", "cost_per_unit", "updated_at"])
     return StockMovement.objects.create(
-        item=item, kind=kind, change=change, balance_after=item.quantity, note=note[:200],
+        item=item, kind=kind, change=change, balance_after=item.quantity, bar_change=bar_change, bar_balance_after=item.bar_quantity, note=note[:200],
         order=order, created_by=user if user and user.is_authenticated else None, unit_cost=unit_cost,
         recipient=recipient, source_issue=source_issue, item_name_snapshot=item.name, unit_snapshot=item.unit,
         issuer_name=(user.get_full_name() or user.get_username()) if user and user.is_authenticated else "",
@@ -162,3 +168,66 @@ def advance_order(order, new_status):
     order.status = new_status
     order.save(update_fields=["status", "updated_at"])
     return order
+
+
+@transaction.atomic
+def record_direct_sale(*, user, data):
+    """Record a paid counter sale atomically, retaining a cost snapshot and retry key."""
+    fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()
+    # Serialize retries by this staff member before examining the unique request ID.
+    get_user_model().objects.select_for_update().get(pk=user.pk)
+    existing = Order.objects.filter(sale_request_id=data["request_id"]).first()
+    if existing:
+        if existing.placed_by_id != user.pk or existing.sale_request_fingerprint != fingerprint:
+            raise OrderError("This request reference was already used for a different sale.")
+        return existing, False
+    ids = {line["inventory_item"] for line in data["items"] if line.get("inventory_item")}
+    stock = {i.pk: i for i in InventoryItem.objects.select_for_update().filter(pk__in=ids).order_by("pk")}
+    if len(stock) != len(ids):
+        raise OrderError("A selected inventory item no longer exists.", "items")
+    order = Order.objects.create(customer_name=data.get("customer_name") or "Counter customer",
+        order_type=Order.Type.TAKEAWAY, note=data.get("note", ""), source="DIRECT", placed_by=user,
+        sale_request_id=data["request_id"], sale_request_fingerprint=fingerprint)
+    subtotal, costs, known_costs = Decimal(0), Decimal(0), True
+    for line in data["items"]:
+        qty = line["quantity"]
+        item = stock.get(line.get("inventory_item"))
+        location = line.get("location", "BAR")
+        if item:
+            if not item.is_active or item.selling_price is None or item.selling_price <= 0:
+                raise OrderError(f"Set an active selling price for {item.name} in Inventory.", "items")
+            if line.get("expected_unit_price") is not None and line["expected_unit_price"] != item.selling_price:
+                raise OrderError(f"The price of {item.name} has changed. Reopen the form to load the latest price.", "items")
+            price, cost, name = item.selling_price, item.cost_per_unit, item.name
+            # Always read locked prices; callers cannot replace inventory prices or costs.
+            if location == "BAR":
+                move_stock(item, 0, StockMovement.Kind.BAR_SALE, bar_change=-qty, user=user, order=order,
+                    unit_cost=cost, note=f"Direct sale {order.code}")
+            else:
+                move_stock(item, -qty, StockMovement.Kind.SALE, user=user, order=order,
+                    unit_cost=cost, note=f"Direct sale {order.code}")
+        else:
+            price, cost, name = line["unit_price"], line.get("unit_cost"), line["name"]
+        line_total = money(price * qty)
+        if line_total > Decimal("9999999999.99"):
+            raise OrderError("Line total is too large. Please split it into smaller sales.", "items")
+        subtotal += line_total
+        if cost is None:
+            known_costs = False
+        else:
+            costs += money(cost * qty)
+        OrderItem.objects.create(order=order, inventory_item=item, stock_location=location if item else "",
+            name=name, category_name="Direct sale", unit_price=price, original_price=price,
+            unit_cost=cost, quantity=qty, line_total=line_total)
+    rate = vat_rate()
+    vat = money(subtotal * rate / Decimal(100))
+    if subtotal + vat > Decimal("9999999999.99") or costs > Decimal("9999999999.99"):
+        raise OrderError("Sale total is too large. Please split it into smaller sales.")
+    sale = Sale.objects.create(order=order, gross_amount=subtotal, subtotal=subtotal, vat_rate=rate,
+        vat_amount=vat, total=subtotal + vat, cost_total=costs if known_costs else None,
+        estimated_profit=money(subtotal - costs) if known_costs else None)
+    confirm_payment(sale, user=user, method=data["payment_method"], amount_tendered=data.get("amount_tendered"),
+        reference=data.get("payment_reference", ""))
+    order.status = Order.Status.COMPLETED
+    order.save(update_fields=["status", "updated_at"])
+    return order, True
