@@ -19,10 +19,10 @@ from rest_framework.views import APIView
 
 from . import services
 from .models import Category, InventoryItem, MenuItem, Order, OrderItem, Sale, StockMovement, money, role_of, vat_rate
-from .permissions import IsAdmin, IsCashierOrAdmin, IsStaff, StaffReadAdminWrite
+from .permissions import IsAdmin, IsCashierOrAdmin, IsKitchen, IsStaff, StaffReadAdminWrite
 from .serializers import (
     CategorySerializer, ConfirmPaymentSerializer, InventoryItemSerializer, MenuItemAdminSerializer, OrderSerializer,
-    PlaceOrderSerializer, PublicCategorySerializer, PublicOrderSerializer, SaleSerializer, StaffSerializer,
+    PlaceOrderSerializer, PublicCheckoutSerializer, PublicCategorySerializer, PublicOrderSerializer, SaleSerializer, StaffSerializer,
     StockAdjustSerializer, StockMovementSerializer, KitchenMovementSerializer, DirectSaleSerializer,
 )
 
@@ -105,20 +105,47 @@ class PublicMenuView(APIView):
         return Response({"vat_rate": str(vat_rate()), "currency": "NGN", "categories": data})
 
 
-class PlaceOrderView(APIView):
+PAYMENT_ACCOUNT = {"bank": "FCMB", "account_number": "2007922883", "account_name": "BARAKUDA Pub"}
+
+
+class CheckoutQuoteView(APIView):
     permission_classes = [permissions.AllowAny]
+    authentication_classes = []
     throttle_classes = [ScopedRateThrottle]
-    throttle_scope = "orders"
+    throttle_scope = "checkout"
 
     def post(self, request):
         ser = PlaceOrderSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
-        d = ser.validated_data
+        d = dict(ser.validated_data)
+        d["lines"] = d.pop("items")
         try:
-            order = services.place_order(
-                customer_name=d["customer_name"], customer_phone=d.get("customer_phone", ""), order_type=d["order_type"],
-                table_number=d.get("table_number", ""), note=d.get("note", ""), lines=d["items"], user=request.user,
-            )
+            quote = services.place_order(**d, quote_only=True)
+        except services.OrderError as exc:
+            return order_error_response(exc)
+        return Response({**quote, "payment_account": PAYMENT_ACCOUNT})
+
+
+class PlaceOrderView(APIView):
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "orders"
+
+    def post(self, request):
+        ser = PublicCheckoutSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d = dict(ser.validated_data)
+        d["lines"] = d.pop("items")
+        checkout = {key: d.pop(key) for key in ("request_id", "expected_total", "payment_declared")}
+        try:
+            try:
+                order = services.place_order(**d, checkout=checkout)
+            except IntegrityError:
+                # A simultaneous retry may have won the unique request-ID race.
+                if not Order.objects.filter(sale_request_id=checkout["request_id"]).exists():
+                    raise
+                order = services.place_order(**d, checkout=checkout)
         except services.OrderError as exc:
             return order_error_response(exc)
         return Response(PublicOrderSerializer(order).data, status=201)
@@ -193,7 +220,7 @@ class MenuItemViewSet(viewsets.ModelViewSet):
 # ----------------------------------------------------------------- orders & sales
 
 class OrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    """Staff order board. Cashiers confirm payment; kitchen moves orders along."""
+    """Staff order board. Only kitchen staff confirm menu-order payments."""
 
     serializer_class = OrderSerializer
     permission_classes = [IsStaff]
@@ -235,7 +262,7 @@ class OrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
             return order_error_response(exc)
         return Response(self.get_serializer(self.get_queryset().get(pk=order.pk)).data, status=201)
 
-    @decorators.action(detail=True, methods=["post"], url_path="confirm-payment", permission_classes=[IsCashierOrAdmin])
+    @decorators.action(detail=True, methods=["post"], url_path="confirm-payment", permission_classes=[IsKitchen])
     def confirm_payment(self, request, pk=None):
         order = self.get_object()
         ser = ConfirmPaymentSerializer(data=request.data)
@@ -243,7 +270,7 @@ class OrderViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
         d = ser.validated_data
         try:
             services.confirm_payment(order.sale, user=request.user, method=d["payment_method"],
-                                     amount_tendered=d.get("amount_tendered"), reference=d.get("payment_reference", ""))
+                                     amount_tendered=d.get("amount_tendered"), reference=d.get("payment_reference", ""), require_reference=False)
         except services.OrderError as exc:
             return order_error_response(exc)
         return self._reload(order)

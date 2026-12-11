@@ -38,11 +38,21 @@ def move_stock(item, change, kind, user=None, note="", order=None, unit_cost=Non
 
 @transaction.atomic
 def place_order(*, customer_name, lines, customer_phone="", order_type=Order.Type.DINE_IN, table_number="",
-                note="", user=None):
+                note="", user=None, checkout=None, quote_only=False):
     """Create an order, record its sale (awaiting payment) and deduct ingredient stock.
 
     ``lines`` is a list of ``{"menu_item": id, "quantity": n}``. Duplicate items are merged.
     """
+    fingerprint = ""
+    if checkout:
+        fingerprint = hashlib.sha256(json.dumps({"checkout": checkout, "name": customer_name,
+            "phone": customer_phone, "type": order_type, "table": table_number, "note": note,
+            "lines": lines}, sort_keys=True, default=str).encode()).hexdigest()
+        existing = Order.objects.filter(sale_request_id=checkout["request_id"]).first()
+        if existing:
+            if existing.sale_request_fingerprint != fingerprint:
+                raise OrderError("This submission was already used for another order. Contact staff before paying again.")
+            return existing
     if not lines:
         raise OrderError("Add at least one dish to your order.", "items")
     qty_by_id = defaultdict(int)
@@ -75,36 +85,44 @@ def place_order(*, customer_name, lines, customer_phone="", order_type=Order.Typ
                 names = [items[pk].name for pk in qty_by_id if any(c.inventory_item_id == inv_id for c in items[pk].components.all())]
                 raise OrderError(f"Sorry, we don't have enough stock for {', '.join(names)}.", "items")
 
-    order = Order.objects.create(
-        customer_name=customer_name.strip(), customer_phone=customer_phone.strip(), order_type=order_type,
-        table_number=table_number.strip(), note=note.strip(), placed_by=user if user and user.is_authenticated else None,
-    )
-    gross = Decimal(0)
-    subtotal = Decimal(0)
+    gross, subtotal = Decimal(0), Decimal(0)
+    priced_lines = []
     for pk, qty in qty_by_id.items():
         item = items[pk]
         unit = item.effective_price
         line_total = money(unit * qty)
-        OrderItem.objects.create(
-            order=order, menu_item=item, name=item.name, category_name=item.category.name,
-            unit_price=unit, original_price=item.price, quantity=qty, line_total=line_total,
-        )
+        priced_lines.append(dict(menu_item=item, name=item.name, category_name=item.category.name,
+            unit_price=unit, original_price=item.price, quantity=qty, line_total=line_total))
         gross += money(item.price * qty)
         subtotal += line_total
-    for inv_id, needed in demand.items():
-        move_stock(stock[inv_id], -needed, StockMovement.Kind.SALE, user=user, note=f"Order {order.code}", order=order)
-
     rate = vat_rate()
     vat = money(subtotal * rate / Decimal(100))
-    Sale.objects.create(
-        order=order, gross_amount=money(gross), discount_total=money(gross - subtotal), subtotal=money(subtotal),
-        vat_rate=rate, vat_amount=vat, total=money(subtotal + vat),
+    total = money(subtotal + vat)
+    if total > Decimal("9999999999.99"):
+        raise OrderError("Order total is too large. Please split into smaller orders.")
+    if quote_only:
+        return {"subtotal": str(money(subtotal)), "vat_rate": str(rate), "vat_amount": str(vat),
+            "total": str(total), "items": [{"name": line["name"], "quantity": line["quantity"],
+                "line_total": str(line["line_total"])} for line in priced_lines]}
+    if checkout and checkout["expected_total"] != total:
+        raise OrderError("The menu total has changed. Contact staff if you already transferred; do not pay again.", "expected_total")
+    order = Order.objects.create(
+        customer_name=customer_name.strip(), customer_phone=customer_phone.strip(), order_type=order_type,
+        table_number=table_number.strip(), note=note.strip(), placed_by=user if user and user.is_authenticated else None,
+        **({"sale_request_id": checkout["request_id"], "sale_request_fingerprint": fingerprint,
+            "payment_claimed_at": timezone.now()} if checkout else {}),
     )
+    for line in priced_lines:
+        OrderItem.objects.create(order=order, **line)
+    for inv_id, needed in demand.items():
+        move_stock(stock[inv_id], -needed, StockMovement.Kind.SALE, user=user, note=f"Order {order.code}", order=order)
+    Sale.objects.create(order=order, gross_amount=money(gross), discount_total=money(gross - subtotal),
+        subtotal=money(subtotal), vat_rate=rate, vat_amount=vat, total=total)
     return order
 
 
 @transaction.atomic
-def confirm_payment(sale, *, user, method, amount_tendered=None, reference=""):
+def confirm_payment(sale, *, user, method, amount_tendered=None, reference="", require_reference=True):
     # All payment/status changes lock the order first, then its sale.
     Order.objects.select_for_update().get(pk=sale.order_id)
     sale = Sale.objects.select_for_update().get(pk=sale.pk)
@@ -120,7 +138,7 @@ def confirm_payment(sale, *, user, method, amount_tendered=None, reference=""):
             raise OrderError("Amount tendered is less than the total.", "amount_tendered")
         sale.amount_tendered = amount_tendered
         sale.change_due = money(amount_tendered - sale.total)
-    elif method == Sale.Method.TRANSFER and not reference.strip():
+    elif require_reference and method == Sale.Method.TRANSFER and not reference.strip():
         raise OrderError("Enter the transfer reference.", "payment_reference")
     sale.payment_method = method
     sale.payment_reference = reference.strip()
@@ -163,8 +181,8 @@ def advance_order(order, new_status):
     allowed = ORDER_FLOW.get(order.status, set())
     if new_status not in allowed:
         raise OrderError(f"Cannot move an order from {order.get_status_display()} to {new_status.title()}.")
-    if new_status == Order.Status.COMPLETED and order.sale.payment_status != Sale.PaymentStatus.PAID:
-        raise OrderError("Confirm payment before completing the order.")
+    if order.sale.payment_status != Sale.PaymentStatus.PAID:
+        raise OrderError("Kitchen staff must confirm payment before preparation can start or the order can advance.")
     order.status = new_status
     order.save(update_fields=["status", "updated_at"])
     return order

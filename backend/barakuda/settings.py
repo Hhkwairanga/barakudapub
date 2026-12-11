@@ -99,7 +99,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "pub.pagination.StandardPagination",
     "PAGE_SIZE": 25,
     "DEFAULT_FILTER_BACKENDS": ["rest_framework.filters.SearchFilter", "rest_framework.filters.OrderingFilter"],
-    "DEFAULT_THROTTLE_RATES": {"orders": os.environ.get("ORDER_THROTTLE", "30/hour"), "login": "10/min", "tracking": "60/min"},
+    "DEFAULT_THROTTLE_RATES": {"checkout": "120/hour", "orders": os.environ.get("ORDER_THROTTLE", "30/hour"), "login": "10/min", "tracking": "60/min"},
 }
 
 CORS_ALLOWED_ORIGINS = [o for o in os.environ.get("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(",") if o]

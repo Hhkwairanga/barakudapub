@@ -16,16 +16,16 @@ order, check out for dine-in (table number) or takeaway, and follow the order on
 
 **Sales are recorded automatically.** When a visitor completes checkout, the order and its sale
 (subtotal, discounts, 7.5% VAT, total) are saved as *awaiting payment*, and linked stock is deducted.
-The **cashier confirms payment** (cash with change, card/POS or bank transfer with reference) on the
+Only **kitchen staff confirm menu-order payment** (cash with change, card/POS or bank transfer with optional reference) on the
 order board. Cancelling an unpaid order voids the sale and returns the stock.
 
 **Staff roles**
 
 | Role | Can do |
 | --- | --- |
-| Admin | Everything: add/edit dishes with thumbnail, price and discount (percent or amount, optional label and end date), categories, inventory and stock adjustments, staff accounts |
-| Cashier | Order board, confirm payments, cancel unpaid orders, sales reports and CSV export; read-only menu and inventory |
-| Kitchen | Order board (move orders: placed, preparing, ready); read-only menu and inventory |
+| Admin | Manage the app (menu-order payment confirmation is kitchen-only): add/edit dishes with thumbnail, price and discount (percent or amount, optional label and end date), categories, inventory and stock adjustments, staff accounts |
+| Cashier | Counter sales, order board, cancel unpaid orders, sales reports and CSV export; read-only menu and inventory |
+| Kitchen | Confirm menu-order payments and move paid orders through preparation; read-only menu and inventory |
 
 **Inventory**: stock items with unit, reorder level, cost and supplier; restock, waste and stock-count
 adjustments with a full movement history; low-stock alerts. Link stock to dishes as a recipe (e.g.
@@ -154,3 +154,23 @@ and leaves selling prices unset until entered. Historical sales keep unknown cos
 The local migration has been applied. Run `./scripts/dev.sh run` for the isolated
 local app; its startup checks that migrations are current. On a fresh local setup,
 `./scripts/dev.sh setup` installs dependencies and applies migrations.
+
+### Transfer before submitting a menu order
+
+Checkout first validates the menu total and shows FCMB / 2007922883 / BARAKUDA Pub,
+including VAT. The customer transfers using their own bank app, ticks the payment
+acknowledgement and submits. No customer transfer-reference field is required.
+The acknowledgement is a payment claim, not bank verification: the sale remains
+pending and preparation is blocked by the API as well as the staff interface.
+Only the KITCHEN role can confirm a menu-order payment; ADMIN and CASHIER cannot.
+Kitchen staff must check actual receipt of funds, then confirm on the order board.
+The kitchen confirmation form accepts an optional transfer reference for the payment
+audit; leaving it blank does not prevent confirmation. Direct counter sales keep their existing cashier/admin workflow.
+
+The quote creates no order or stock movement. Submission rechecks availability and
+totals, records the payment claim time, and reserves ingredient stock as before.
+If prices or availability changed after a transfer, the customer is directed to
+staff and told not to pay again. Repeated requests from the same checkout use a
+unique ID to avoid duplicate orders. There is no bank API or automatic payment check.
+Apply migration 0005 before running this version. Existing orders remain unchanged;
+any unpaid orders must now be confirmed by kitchen staff before advancing.

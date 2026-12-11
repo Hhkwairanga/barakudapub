@@ -9,7 +9,7 @@ import OrderReceipt, { canPrintReceipt } from '../../components/OrderReceipt'
 
 const NEXT = { PLACED: ['PREPARING', 'Start preparing'], PREPARING: ['READY', 'Mark ready'], READY: ['COMPLETED', 'Complete'] }
 const FILTERS = [
-  ['active', 'Active'], ['unpaid', 'Awaiting payment'], ['PLACED', 'New'], ['PREPARING', 'Preparing'], ['READY', 'Ready'], ['done', 'Completed'], ['CANCELLED', 'Cancelled'],
+  ['active', 'Active'], ['unpaid', 'Payment verification'], ['PLACED', 'New'], ['PREPARING', 'Preparing'], ['READY', 'Ready'], ['done', 'Completed'], ['CANCELLED', 'Cancelled'],
 ]
 
 function timeAgo(iso) {
@@ -21,7 +21,7 @@ function timeAgo(iso) {
 
 function PaymentModal({ order, onClose, onDone }) {
   const total = Number(order.sale.total)
-  const [method, setMethod] = useState('CASH')
+  const [method, setMethod] = useState(order.payment_claimed_at ? 'TRANSFER' : 'CASH')
   const [tendered, setTendered] = useState(String(total))
   const [reference, setReference] = useState('')
   const [errors, setErrors] = useState({})
@@ -56,6 +56,7 @@ function PaymentModal({ order, onClose, onDone }) {
           <div className="mt-2 flex justify-between border-t border-line pt-2 text-muted"><span>VAT</span><span>{naira(order.sale.vat_amount)}</span></div>
           <div className="flex justify-between text-base font-semibold"><span>Total due</span><span>{naira(total)}</span></div>
         </div>
+        <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Check that funds have actually arrived before confirming. A customer reference or screenshot alone is not confirmation.{order.payment_claimed_at && <span className="mt-1 block">Transfer destination: FCMB · 2007922883 · BARAKUDA Pub.</span>}</p>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Payment method">
           {[['CASH', 'Cash'], ['POS', 'Card (POS)'], ['TRANSFER', 'Transfer']].map(([v, l]) => (
             <button type="button" key={v} role="radio" aria-checked={method === v} onClick={() => setMethod(v)}
@@ -71,8 +72,8 @@ function PaymentModal({ order, onClose, onDone }) {
           </div>
         )}
         {method !== 'CASH' && (
-          <Field label={method === 'TRANSFER' ? 'Transfer reference' : 'POS reference (optional)'} id="ref" error={errors.payment_reference}>
-            <input id="ref" className="input" value={reference} onChange={e => setReference(e.target.value)} required={method === 'TRANSFER'} />
+          <Field label={method === 'TRANSFER' ? 'Transfer reference (optional)' : 'POS reference (optional)'} id="ref" error={errors.payment_reference}>
+            <input id="ref" className="input" value={reference} onChange={e => setReference(e.target.value)} maxLength={100} />
           </Field>
         )}
       </form>
@@ -80,10 +81,10 @@ function PaymentModal({ order, onClose, onDone }) {
   )
 }
 
-function OrderCard({ order, canPay, onPay, onStatus, onCancel, onReceipt, busy }) {
+function OrderCard({ order, canPay, canCancel, onPay, onStatus, onCancel, onReceipt, busy }) {
   const next = NEXT[order.status]
   const paid = order.sale?.payment_status === 'PAID'
-  const blockedComplete = next?.[0] === 'COMPLETED' && !paid
+  const blockedComplete = Boolean(next) && !paid
   return (
     <article className="card flex flex-col p-4">
       <div className="flex items-start justify-between gap-2">
@@ -99,6 +100,7 @@ function OrderCard({ order, canPay, onPay, onStatus, onCancel, onReceipt, busy }
       <ul className="my-3 space-y-1 text-sm">
         {order.items.map(i => <li key={i.id} className="flex justify-between gap-2"><span><b>{i.quantity}x</b> {i.name}</span><span className="text-muted">{naira(i.line_total)}</span></li>)}
       </ul>
+      {!paid && order.status !== 'CANCELLED' && <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><b>Preparation on hold · payment not confirmed</b><p className="mt-1">{order.payment_claimed_at ? 'Customer reports a transfer. Kitchen must verify receipt of funds.' : 'Kitchen staff must confirm payment before preparation.'}</p></div>}
       {order.note && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Note: {order.note}</p>}
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-line pt-3">
         <p className="font-serif text-lg font-semibold">{naira(order.sale?.total)}</p>
@@ -108,7 +110,7 @@ function OrderCard({ order, canPay, onPay, onStatus, onCancel, onReceipt, busy }
             <button className="btn-ember btn-sm" onClick={() => onPay(order)}><Icon name="cash" className="size-4" />Confirm payment</button>
           )}
           {next && <button className="btn-primary btn-sm" disabled={busy || blockedComplete} title={blockedComplete ? 'Confirm payment first' : undefined} onClick={() => onStatus(order, next[0])}>{next[1]}</button>}
-          {canPay && order.sale?.payment_status === 'PENDING' && order.status !== 'CANCELLED' && (
+          {canCancel && order.sale?.payment_status === 'PENDING' && order.status !== 'CANCELLED' && (
             <button className="btn-ghost btn-sm text-red-700" onClick={() => onCancel(order)} aria-label={`Cancel ${order.code}`}>Cancel</button>
           )}
         </div>
@@ -119,7 +121,7 @@ function OrderCard({ order, canPay, onPay, onStatus, onCancel, onReceipt, busy }
 }
 
 export default function Orders() {
-  const { isCashier } = useAuth()
+  const { isCashier, role } = useAuth()
   const [params, setParams] = useSearchParams()
   const filter = params.get('status') || 'active'
   const [orders, setOrders] = useState(null)
@@ -163,7 +165,7 @@ export default function Orders() {
 
   return (
     <div>
-      <PageHeader title="Orders" subtitle="New orders appear automatically. Sales are recorded when a customer places an order; confirm payment to close the sale."
+      <PageHeader title="Orders" subtitle="Only kitchen staff can confirm menu-order payments. Verify receipt of funds before starting preparation."
         actions={<button className="btn-ghost btn-sm" onClick={load}><Icon name="refresh" className="size-4" />Refresh</button>} />
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <div className="flex gap-1.5 overflow-x-auto" role="toolbar" aria-label="Filter orders">
@@ -182,7 +184,7 @@ export default function Orders() {
         <div className="card"><Empty icon="receipt" title="No orders here">Orders placed from the menu will show up here.</Empty></div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {orders.map(o => <OrderCard key={o.id} order={o} canPay={isCashier} busy={busyId === o.id} onPay={setPaying} onStatus={setStatus} onCancel={cancel} onReceipt={setReceipt} />)}
+          {orders.map(o => <OrderCard key={o.id} order={o} canPay={role === 'KITCHEN'} canCancel={isCashier} busy={busyId === o.id} onPay={setPaying} onStatus={setStatus} onCancel={cancel} onReceipt={setReceipt} />)}
         </div>
       )}
       {receipt && <OrderReceipt order={receipt} onClose={() => setReceipt(null)} />}

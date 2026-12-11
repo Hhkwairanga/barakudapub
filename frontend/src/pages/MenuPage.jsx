@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import CheckoutModal from '../components/CheckoutModal'
 import { api } from '../lib/api'
 import { useCart } from '../lib/cart'
 import { cartTotals, discountLabel, naira } from '../lib/pricing'
 import { PublicFooter, PublicHeader } from '../components/PublicLayout'
-import { Chip, Empty, ErrorBox, Field, Icon, Modal, Spinner, toast } from '../components/ui'
+import { Chip, Empty, ErrorBox, Icon, toast } from '../components/ui'
 
 function DishCard({ item, onAdd, qty, onQty }) {
   const disabled = !item.orderable
@@ -100,79 +100,6 @@ function CartDrawer({ open, onClose, vatRate, onCheckout }) {
   )
 }
 
-function CheckoutModal({ onClose, vatRate }) {
-  const cart = useCart()
-  const nav = useNavigate()
-  const t = cartTotals(cart.lines, vatRate)
-  const [form, setForm] = useState(() => ({
-    customer_name: localStorage.getItem('barakuda-name') || '', customer_phone: '', order_type: 'DINE_IN', table_number: '', note: '',
-  }))
-  const [errors, setErrors] = useState({})
-  const [busy, setBusy] = useState(false)
-  const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }))
-
-  const submit = async (e) => {
-    e.preventDefault()
-    setErrors({})
-    setBusy(true)
-    try {
-      const order = await api('order/', {
-        method: 'POST', auth: false,
-        body: { ...form, items: cart.lines.map(l => ({ menu_item: l.id, quantity: l.quantity })) },
-      })
-      try { localStorage.setItem('barakuda-name', form.customer_name) } catch {}
-      const mine = JSON.parse(localStorage.getItem('barakuda-orders') || '[]')
-      localStorage.setItem('barakuda-orders', JSON.stringify([order.code, ...mine.filter(c => c !== order.code)].slice(0, 10)))
-      cart.clear()
-      nav(`/order/${order.code}`, { state: { justPlaced: true } })
-    } catch (err) {
-      const f = err.fields || {}
-      setErrors(Object.keys(f).length ? f : { detail: err.message })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Modal title="Complete your order" onClose={onClose} footer={<>
-      <button type="button" className="btn-ghost" onClick={onClose}>Back</button>
-      <button type="submit" form="checkout" className="btn-ember" disabled={busy}>{busy && <Spinner />}Place order - {naira(t.total)}</button>
-    </>}>
-      <form id="checkout" onSubmit={submit} className="space-y-4" noValidate>
-        {(errors.detail || errors.items) && <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{errors.detail || errors.items}</p>}
-        <div className="grid grid-cols-2 gap-2 rounded-full bg-paper p-1" role="radiogroup" aria-label="Order type">
-          {[['DINE_IN', 'Dine in'], ['TAKEAWAY', 'Takeaway']].map(([v, l]) => (
-            <button key={v} type="button" role="radio" aria-checked={form.order_type === v} onClick={() => setForm(f => ({ ...f, order_type: v }))}
-              className={`rounded-full py-2 text-sm font-semibold transition ${form.order_type === v ? 'bg-white shadow' : 'text-muted'}`}>{l}</button>
-          ))}
-        </div>
-        <Field label="Your name" id="co-name" error={errors.customer_name}>
-          <input id="co-name" className="input" value={form.customer_name} onChange={set('customer_name')} autoComplete="name" required />
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Phone (optional)" id="co-phone" error={errors.customer_phone}>
-            <input id="co-phone" className="input" type="tel" value={form.customer_phone} onChange={set('customer_phone')} autoComplete="tel" placeholder="0803..." />
-          </Field>
-          {form.order_type === 'DINE_IN' && (
-            <Field label="Table number" id="co-table" error={errors.table_number}>
-              <input id="co-table" className="input" value={form.table_number} onChange={set('table_number')} required placeholder="e.g. 12" />
-            </Field>
-          )}
-        </div>
-        <Field label="Note for the kitchen (optional)" id="co-note" error={errors.note}>
-          <textarea id="co-note" className="input" rows={2} value={form.note} onChange={set('note')} placeholder="Allergies, spice level..." />
-        </Field>
-        <div className="rounded-2xl bg-paper p-4 text-sm">
-          <div className="flex justify-between text-muted"><span>{t.count} item(s)</span><span>{naira(t.subtotal)}</span></div>
-          <div className="flex justify-between text-muted"><span>VAT ({Number(vatRate)}%)</span><span>{naira(t.vat)}</span></div>
-          <div className="mt-1 flex justify-between font-semibold"><span>Total</span><span>{naira(t.total)}</span></div>
-          <p className="mt-2 text-xs text-muted">Pay the cashier by cash, card or transfer. Your order is confirmed once payment is received.</p>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
 export default function MenuPage() {
   const cart = useCart()
   const [menu, setMenu] = useState(null)
@@ -214,7 +141,7 @@ export default function MenuPage() {
           <div>
             <p className="eyebrow flex items-center gap-2"><span className="h-px w-8 bg-ember" />A little taste of the good life</p>
             <h1 className="mt-5 font-serif text-5xl font-semibold leading-[1.05] sm:text-6xl">Good food.<br />Great <em className="text-ember">company.</em></h1>
-            <p className="mt-5 max-w-md text-muted">Homegrown favourites, comforting classics and a little something special. Order from your table or for takeaway and pay at the counter.</p>
+            <p className="mt-5 max-w-md text-muted">Homegrown favourites, comforting classics and a little something special. Order from your table or for takeaway. Transfer payment at checkout; the kitchen confirms it before preparing your food.</p>
             <div className="mt-8 flex flex-wrap gap-3">
               <a href="#menu" className="btn-ember px-6 py-3">Order now</a>
               <a href="/track" className="btn-ghost px-6 py-3">Track an order</a>

@@ -23,6 +23,10 @@ class IsStaff(HasRole):
     roles = (ADMIN, CASHIER, KITCHEN)
 
 
+class IsKitchen(HasRole):
+    roles = (KITCHEN,)
+
+
 class IsCashierOrAdmin(HasRole):
     roles = (ADMIN, CASHIER)
 

@@ -1,3 +1,4 @@
+from uuid import uuid4
 import shutil
 import tempfile
 from datetime import timedelta
@@ -8,6 +9,7 @@ from PIL import Image
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
@@ -36,6 +38,7 @@ class BaseTest(TestCase):
         shutil.rmtree(MEDIA, ignore_errors=True)
 
     def setUp(self):
+        cache.clear()
         self.admin = make_staff("admin", "ADMIN")
         self.cashier = make_staff("cashier", "CASHIER")
         self.kitchen = make_staff("kitchen", "KITCHEN")
@@ -55,6 +58,10 @@ class BaseTest(TestCase):
 
     def place(self, items, **extra):
         body = {"customer_name": "Ada", "order_type": "DINE_IN", "table_number": "7", "items": items, **extra}
+        quote = self.public.post("/api/checkout/quote/", body, format="json")
+        if quote.status_code != 200:
+            return quote
+        body.update(payment_declared=True, expected_total=quote.data["total"], request_id=str(uuid4()))
         return self.public.post("/api/order/", body, format="json")
 
 
@@ -201,40 +208,46 @@ class OrderFlowTests(BaseTest):
         self.assertNotIn("customer_phone", r.data)
         self.assertEqual(self.public.get("/api/order/BK-NOPE00/").status_code, 404)
 
-    def test_cashier_confirms_cash_payment_with_change(self):
+    def test_kitchen_confirms_cash_payment_with_change(self):
         code = self.place([{"menu_item": self.jollof.pk, "quantity": 1}]).data["code"]
         order = Order.objects.get(code=code)
-        c = self.client_for(self.cashier)
+        c = self.client_for(self.kitchen)
         short = c.post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "CASH", "amount_tendered": "100"}, format="json")
         self.assertEqual(short.status_code, 400)
         r = c.post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "CASH", "amount_tendered": "5000"}, format="json")
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data["sale"]["payment_status"], "PAID")
         self.assertEqual(r.data["sale"]["change_due"], "1775.00")  # 5000 - 3225
-        self.assertEqual(r.data["sale"]["confirmed_by_name"], "cashier")
+        self.assertEqual(r.data["sale"]["confirmed_by_name"], "kitchen")
         again = c.post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "POS"}, format="json")
         self.assertEqual(again.status_code, 400)
 
-    def test_transfer_requires_reference(self):
-        order = Order.objects.get(code=self.place([{"menu_item": self.jollof.pk, "quantity": 1}]).data["code"])
-        c = self.client_for(self.cashier)
-        self.assertEqual(c.post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "TRANSFER"}, format="json").status_code, 400)
-        r = c.post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "TRANSFER", "payment_reference": "TRF123"}, format="json")
-        self.assertEqual(r.status_code, 200)
+    def test_transfer_confirmation_reference_is_optional(self):
+        c = self.client_for(self.kitchen)
+        for reference in (None, "", "TRF123"):
+            order = Order.objects.get(code=self.place([{"menu_item": self.jollof.pk, "quantity": 1}]).data["code"])
+            body = {"payment_method": "TRANSFER"}
+            if reference is not None:
+                body["payment_reference"] = reference
+            response = c.post(f"/api/orders/{order.pk}/confirm-payment/", body, format="json")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["sale"]["payment_status"], "PAID")
+            self.assertEqual(response.data["sale"]["payment_reference"], reference or "")
 
-    def test_kitchen_cannot_confirm_payment(self):
+    def test_cashier_cannot_confirm_menu_payment(self):
         order = Order.objects.get(code=self.place([{"menu_item": self.jollof.pk, "quantity": 1}]).data["code"])
-        r = self.client_for(self.kitchen).post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "CASH"}, format="json")
+        r = self.client_for(self.cashier).post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "CASH"}, format="json")
         self.assertEqual(r.status_code, 403)
 
     def test_status_flow_requires_payment_before_completion(self):
         order = Order.objects.get(code=self.place([{"menu_item": self.jollof.pk, "quantity": 1}]).data["code"])
         k = self.client_for(self.kitchen)
+        self.assertEqual(k.post(f"/api/orders/{order.pk}/set-status/", {"status": "PREPARING"}).status_code, 400)
+        self.assertEqual(k.post(f"/api/orders/{order.pk}/set-status/", {"status": "READY"}).status_code, 400)
+        self.client_for(self.kitchen).post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "POS"}, format="json")
         self.assertEqual(k.post(f"/api/orders/{order.pk}/set-status/", {"status": "PREPARING"}).status_code, 200)
         self.assertEqual(k.post(f"/api/orders/{order.pk}/set-status/", {"status": "PLACED"}).status_code, 400)
         self.assertEqual(k.post(f"/api/orders/{order.pk}/set-status/", {"status": "READY"}).status_code, 200)
-        self.assertEqual(k.post(f"/api/orders/{order.pk}/set-status/", {"status": "COMPLETED"}).status_code, 400)
-        self.client_for(self.cashier).post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "POS"}, format="json")
         self.assertEqual(k.post(f"/api/orders/{order.pk}/set-status/", {"status": "COMPLETED"}).status_code, 200)
 
     def test_cancel_restores_stock_and_voids_sale(self):
@@ -250,7 +263,7 @@ class OrderFlowTests(BaseTest):
     def test_cannot_cancel_paid_order(self):
         order = Order.objects.get(code=self.place([{"menu_item": self.jollof.pk, "quantity": 1}]).data["code"])
         c = self.client_for(self.cashier)
-        c.post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "POS"}, format="json")
+        self.client_for(self.kitchen).post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": "POS"}, format="json")
         self.assertEqual(c.post(f"/api/orders/{order.pk}/cancel/").status_code, 400)
 
     def test_walk_in_order_by_cashier(self):
@@ -267,7 +280,7 @@ class OrderFlowTests(BaseTest):
 class SalesAndInventoryTests(BaseTest):
     def _paid_order(self, item, qty, method="CASH"):
         order = Order.objects.get(code=self.place([{"menu_item": item.pk, "quantity": qty}]).data["code"])
-        self.client_for(self.cashier).post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": method}, format="json")
+        self.client_for(self.kitchen).post(f"/api/orders/{order.pk}/confirm-payment/", {"payment_method": method}, format="json")
         return order
 
     def test_sales_summary_and_export(self):

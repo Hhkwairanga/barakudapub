@@ -62,8 +62,8 @@ export default function TrackOrder() {
               <div className="animate-fade-up mb-6 flex items-start gap-3 rounded-2xl bg-emerald-50 p-4 text-emerald-800 ring-1 ring-emerald-600/15">
                 <Icon name="check" className="mt-0.5 size-5 shrink-0" />
                 <div>
-                  <p className="font-semibold">Thank you, {order.customer_name}! Your order has been sent.</p>
-                  <p className="text-sm">Please pay at the counter and quote your order code. Keep this page open to follow its progress.</p>
+                  <p className="font-semibold">Thank you, {order.customer_name}! Your order has been received.</p>
+                  <p className="text-sm">Keep this page open. Kitchen staff will verify your payment before preparation starts. If you have already transferred, do not pay again.</p>
                 </div>
               </div>
             )}
@@ -78,10 +78,11 @@ export default function TrackOrder() {
                   <StatusChip status={order.status} label={order.status_display} />
                   {order.status !== 'CANCELLED' && (order.payment_status === 'PAID'
                     ? <StatusChip status="PAID" label="Payment confirmed" />
-                    : <StatusChip status="PENDING" label="Awaiting payment" />)}
+                    : <StatusChip status="PENDING" label="Awaiting kitchen payment confirmation" />)}
                 </div>
               </div>
 
+              {order.payment_status === 'PENDING' && order.status !== 'CANCELLED' && <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p className="font-semibold">Waiting for payment verification</p><p className="mt-1">Your food is not being prepared yet. Kitchen staff will confirm receipt of payment, then start your order. Need help? Call 0803 442 4069 and quote your order code.</p></div>}
               {order.status === 'CANCELLED' ? (
                 <p className="mt-6 rounded-xl bg-red-50 p-4 text-sm text-red-700">This order was cancelled. Please speak to a member of staff if this is unexpected.</p>
               ) : (

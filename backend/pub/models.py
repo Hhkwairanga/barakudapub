@@ -256,6 +256,7 @@ class Order(models.Model):
         DINE_IN = "DINE_IN", "Dine in"
         TAKEAWAY = "TAKEAWAY", "Takeaway"
 
+    payment_claimed_at = models.DateTimeField(null=True, blank=True)
     source = models.CharField(max_length=10, choices=[("MENU", "Menu order"), ("DIRECT", "Direct sale")], default="MENU")
     sale_request_id = models.UUIDField(unique=True, null=True, blank=True, editable=False)
     sale_request_fingerprint = models.CharField(max_length=64, blank=True, editable=False)

@@ -213,6 +213,17 @@ class PlaceOrderSerializer(serializers.Serializer):
         return attrs
 
 
+class PublicCheckoutSerializer(PlaceOrderSerializer):
+    payment_declared = serializers.BooleanField()
+    expected_total = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    request_id = serializers.UUIDField()
+
+    def validate_payment_declared(self, value):
+        if not value:
+            raise serializers.ValidationError("Make the transfer and confirm that you have paid before submitting.")
+        return value
+
+
 class OrderItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = OrderItem
@@ -260,6 +271,7 @@ class OrderSerializer(serializers.ModelSerializer):
         fields = [
             "id", "code", "customer_name", "customer_phone", "order_type", "order_type_display", "table_number", "note",
             "status", "status_display", "items", "sale", "created_at", "updated_at", "source",
+            "payment_claimed_at",
         ]
 
 
