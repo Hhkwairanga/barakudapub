@@ -34,7 +34,7 @@ server {
     location /assets/ { try_files $uri =404; expires 7d; }
     location = /version.json { expires -1; try_files $uri =404; }
     location = /index.html { expires -1; }
-    location ~ ^/(staff|track|order)(/|$) { try_files /private.html =404; }
+    location ~ ^/(staff|track|order)(/|$) { expires -1; try_files /private.html =404; }
     location = /private.html { internal; expires -1; }
     location = /menu { return 301 /#menu; }
     error_page 404 /404.html;
