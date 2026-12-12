@@ -23,7 +23,8 @@ class CheckoutPaymentTests(BaseTest):
         self.assertFalse(StockMovement.objects.exists())
 
     def test_cannot_skip_payment_declaration(self):
-        cases = [self.details(), {**self.submission(), 'payment_declared': False}]
+        self.assertEqual(self.public.post('/api/order/', self.details(), format='json').status_code, 409)
+        cases = [{**self.submission(), 'payment_declared': False}]
         for body in cases:
             self.assertEqual(self.public.post('/api/order/', body, format='json').status_code, 400)
         self.assertFalse(Order.objects.exists())

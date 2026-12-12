@@ -32,12 +32,13 @@ server {
         add_header Content-Security-Policy "default-src 'none'; sandbox" always;
     }
     location /assets/ { try_files $uri =404; expires 7d; }
+    location = /version.json { expires -1; try_files $uri =404; }
     location = /index.html { expires -1; }
     location ~ ^/(staff|track|order)(/|$) { try_files /private.html =404; }
     location = /private.html { internal; expires -1; }
     location = /menu { return 301 /#menu; }
     error_page 404 /404.html;
     location = /404.html { internal; }
-    location / { try_files $uri $uri/ =404; }
+    location / { expires -1; try_files $uri $uri/ =404; }
     include %home%/%user%/conf/web/%domain%/nginx.ssl.conf_*;
 }

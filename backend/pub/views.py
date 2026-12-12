@@ -133,6 +133,8 @@ class PlaceOrderView(APIView):
     throttle_scope = "orders"
 
     def post(self, request):
+        if "payment_declared" not in request.data:
+            return Response({"detail": "The menu has been updated. Please refresh this page to see the payment details before submitting your order."}, status=409)
         ser = PublicCheckoutSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = dict(ser.validated_data)

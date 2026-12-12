@@ -34,7 +34,7 @@ function messageFrom(data, status) {
   return 'Request failed.'
 }
 
-export async function api(path, { method = 'GET', body, params, auth = true, raw = false } = {}) {
+async function apiRequest(path, { method = 'GET', body, params, auth = true, raw = false } = {}) {
   const url = new URL(`/api/${path.replace(/^\//, '')}`, window.location.origin)
   if (params) Object.entries(params).forEach(([k, v]) => { if (v !== '' && v != null) url.searchParams.set(k, v) })
   const headers = {}
@@ -77,3 +77,12 @@ export async function download(path, params, fallback = 'download.csv') {
 }
 
 export const results = (data) => (Array.isArray(data) ? data : data?.results || [])
+
+let pendingWrites = 0
+export const hasPendingWrites = () => pendingWrites > 0
+export async function api(path, options = {}) {
+  const writing = !['GET', 'HEAD'].includes((options.method || 'GET').toUpperCase())
+  if (writing) pendingWrites++
+  try { return await apiRequest(path, options) }
+  finally { if (writing) pendingWrites-- }
+}

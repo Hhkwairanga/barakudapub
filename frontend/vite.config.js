@@ -3,8 +3,16 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { site, restaurant } from './scripts/seo.mjs'
 
+const releaseVersion = process.env.BARAKUDA_RELEASE || new Date().toISOString()
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(releaseVersion) },
   plugins: [react(), tailwindcss(), {
+    name: 'barakuda-release-version',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: releaseVersion }) })
+    },
+  }, {
     name: 'barakuda-seo',
     transformIndexHtml(html) {
       return html.replace('<!-- SEO -->', `

@@ -153,3 +153,14 @@ After launch, verify site ownership in Google Search Console and submit
 link previews if needed. Search indexing and individual sharing-app previews are
 controlled by those services, not guaranteed by tags. No fabricated opening hours,
 ratings, coordinates or Search Console verification tokens are included.
+
+## Automatic browser updates
+
+Each production build embeds a release ID and emits `version.json`. Open tabs poll
+it every 30 seconds and on focus/reconnection, then reload when it changes. Reload
+waits for API writes and open dialogs to finish so it does not interrupt payment
+confirmation. A banner explains a pending update. The cart persists in local storage.
+Page HTML and the version file must revalidate; hashed assets keep their long cache.
+Deploy both the source/build and the updated Hestia proxy template together.
+Users running versions before this watcher was introduced need one manual refresh;
+server responses cannot execute new reload code in an already-loaded old browser tab.
